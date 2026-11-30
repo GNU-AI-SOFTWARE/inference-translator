@@ -33,7 +33,7 @@ Mounts, in dependency order (stale mounts are dropped first):
     /web          httpfs <URL>            (skipped with --no-web)
 
 Then execs: inference --mount /inference --db /db --orchestrate
-/orchestrate   (the phase-2 interactive client: /reply, /entrainement,
+/orchestrate   (the phase-2 interactive client: /submit, /entrainement,
 /status, /quit).  With --train, an initial /entrainement --train run
 (phase E2: the external trainer learns from /db and the resulting .nn
 is loaded on /llm1 and versioned in the models table) is executed in
@@ -145,8 +145,15 @@ def setup_postgres(dry_run):
 
 
 def repl(mount_point):
-    """Minimal fallback client over the /inference nodes."""
-    print("inference REPL (fallback): type a prompt, /quit to exit")
+    """Minimal fallback client over the /inference nodes.
+
+    Uses the /submit path (not /reply): the prompt is written to the
+    prompt node — exactly what the interactive /submit command does —
+    then status is polled so the answer shown is what the translator
+    actually rendered through the task pipeline, which is the efficient
+    LLM path (one write, one status read)."""
+    print("inference REPL (fallback, /submit semantics): type a prompt, "
+          "/quit to exit")
     while True:
         try:
             line = input("> ")
@@ -157,9 +164,17 @@ def repl(mount_point):
             break
         if not line.strip():
             continue
+        # /submit: one write to the prompt node
         with open(os.path.join(mount_point, "prompt"), "w") as f:
             f.write(line + "\n")
-        for node in ("request", "status", "urls"):
+        # then poll the status node until the translator settles
+        for _ in range(50):
+            with open(os.path.join(mount_point, "status")) as f:
+                st = f.read().strip()
+            if st and st != "idle":
+                break
+            time.sleep(0.2)
+        for node in ("status", "request", "urls"):
             try:
                 with open(os.path.join(mount_point, node)) as f:
                     print(f"--- {node} ---")
@@ -266,7 +281,7 @@ def main():
                        input=script, text=True, check=False)
 
     print("stack mounted; launching the interactive client "
-          "(/reply /entrainement /status /quit)")
+          "(/submit /entrainement /status /quit)")
     if os.path.exists(cli_bin):
         argv = ["inference", "--mount", "/inference"]
         if use_db:

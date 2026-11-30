@@ -118,46 +118,6 @@ inf_training_record (char *out, size_t outsz, const char *url,
 
 /* --- /reply: keyword search over the NDJSON training cache ----------- */
 
-/* count distinct query words (lowercased, len>=3, alpha only) found in
-   TEXT (case-insensitive substring search) */
-static size_t
-training_score (const char *text, const char *query)
-{
-    if (text == NULL || query == NULL)
-        return 0;
-    size_t score = 0;
-    char word[64];
-    const char *p = query;
-    while (*p != '\0')
-      {
-        while (*p != '\0' && !((*p >= 'a' && *p <= 'z')
-                               || (*p >= 'A' && *p <= 'Z')
-                               || (unsigned char) *p >= 0x80))
-            p++;
-        size_t wl = 0;
-        while (*p != '\0' && wl + 1 < sizeof word
-               && ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z')
-                   || (unsigned char) *p >= 0x80))
-            word[wl++] = (*p >= 'A' && *p <= 'Z') ? *p + 32 : *p, p++;
-        word[wl] = '\0';
-        if (wl < 3)
-            continue;
-        /* lowercase TEXT scan */
-        size_t tl = strlen (text);
-        char *low = malloc (tl + 1);
-        if (low == NULL)
-            continue;
-        for (size_t i = 0; i < tl; i++)
-            low[i] = (text[i] >= 'A' && text[i] <= 'Z') ? text[i] + 32
-                     : text[i];
-        low[tl] = '\0';
-        if (strstr (low, word) != NULL)
-            score++;
-        free (low);
-      }
-    return score;
-}
-
 /* --- IDF-weighted search: rare query words beat common ones ----------- */
 
 #define QWORDS_MAX 32
