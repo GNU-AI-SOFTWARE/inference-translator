@@ -581,8 +581,16 @@ main (int argc, char **argv)
         while (pending > 0 && g_in_stash_len < sizeof g_in_stash)
           {
             char b[256];
-            ssize_t r = read (STDIN_FILENO, b,
-                              (size_t) (pending > 256 ? 256 : pending));
+            size_t room = sizeof g_in_stash - g_in_stash_len;
+            size_t want = (size_t) pending;
+
+            if (want > sizeof b)
+              want = sizeof b;
+            if (want > room)
+              want = room;      /* never write past the stash end */
+            if (want == 0)
+              break;
+            ssize_t r = read (STDIN_FILENO, b, want);
             if (r <= 0)
               break;
             memcpy (g_in_stash + g_in_stash_len, b, (size_t) r);
