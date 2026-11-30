@@ -472,10 +472,15 @@ inf_training_answer (const char *ndjson, const char *query,
         size_t llen = eol != NULL ? (size_t) (eol - p) : strlen (p);
         if (llen > 0 && llen < 300000)
           {
-            char line[300000];
+            /* 562 KiB of work buffers: NEVER on the stack — the Hurd
+               demuxer threads run on small stacks.  The command path
+               is single threaded, a static is safe (same discipline
+               as the orchestrator engine). */
+            static char line[300000];
+            static char content[262144];
             memcpy (line, p, llen);
             line[llen] = '\0';
-            char content[262144] = "";
+            content[0] = '\0';
             if (inf_json_str_field (line, "content", content,
                                     sizeof content) != 0)
                 inf_json_str_field (line, "output", content,
@@ -583,8 +588,9 @@ inf_training_answer (const char *ndjson, const char *query,
                               {
                                 if (nbest < max_sent)
                                   {
+                                    size_t ol = strlen (one);
                                     sc[nbest] = ssc;
-                                    memcpy (sent[nbest], one, sl + 1);
+                                    memcpy (sent[nbest], one, ol + 1);
                                     nbest++;
                                   }
                                 else
@@ -595,8 +601,9 @@ inf_training_answer (const char *ndjson, const char *query,
                                             worst = i;
                                     if (ssc > sc[worst])
                                       {
+                                        size_t ol = strlen (one);
                                         sc[worst] = ssc;
-                                        memcpy (sent[worst], one, sl + 1);
+                                        memcpy (sent[worst], one, ol + 1);
                                       }
                                   }
                               }
