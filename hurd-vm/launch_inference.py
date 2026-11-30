@@ -235,6 +235,13 @@ def main():
     mount("/inference", prep_dir, [inf_bin], opts.dry_run, settle=1)
     if httpfs_bin is not None:
         mount("/web", prep_dir, [httpfs_bin, opts.url], opts.dry_run)
+    # Phase E4 translator: the HTTP/JSON API as a Hurd node (/api).
+    api_bin = os.path.join(src, "httpfs-translator", "src",
+                           "gnuai-api-translator")
+    if os.path.exists(api_bin):
+        mount("/api", prep_node,
+              [api_bin, "--orchestrate", "/orchestrate", "--db", "/db"],
+              opts.dry_run)
 
     if opts.dry_run:
         return 0
