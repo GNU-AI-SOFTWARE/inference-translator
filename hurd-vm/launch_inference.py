@@ -8,6 +8,7 @@ Run as root inside the VM (e.g. over `ssh -p 2222 root@127.0.0.1`):
 
     python3 /root/launch_inference.py                 # full stack
     python3 /root/launch_inference.py --no-db --no-web
+    python3 /root/launch_inference.py --train --epochs 50   # + initial E2 training
     python3 /root/launch_inference.py --dry-run       # print the plan only
 
 The project checkouts are expected under --src-root (default /root):
@@ -31,10 +32,14 @@ Mounts, in dependency order (stale mounts are dropped first):
     /inference    inference-translator
     /web          httpfs <URL>            (skipped with --no-web)
 
-Then execs: inference --mount /inference   (the phase-2 interactive
-client: /editor, /task, /submit, /status, /quit).  If the client
-binary is unavailable, a minimal Python REPL over the /inference nodes
-is used instead.
+Then execs: inference --mount /inference --db /db --orchestrate
+/orchestrate   (the phase-2 interactive client: /reply, /entrainement,
+/status, /quit).  With --train, an initial /entrainement --train run
+(phase E2: the external trainer learns from /db and the resulting .nn
+is loaded on /llm1 and versioned in the models table) is executed in
+batch mode before the interactive session.  If the client binary is
+unavailable, a minimal Python REPL over the /inference nodes is used
+instead.
 """
 
 import argparse
@@ -117,10 +122,20 @@ def setup_postgres(dry_run):
                 "host    all   all   127.0.0.1/32  trust\n"
                 "host    all   all   ::1/128       trust\n")
     run(["pg_ctlcluster", ver, "main", "restart"], check=False)
-    run(["psql", "-U", "postgres", "-tAc",
-         "create role root login superuser"], check=False)
-    run(["dropdb", "-U", "postgres", "--if-exists", "gnuai"], check=False)
-    run(["createdb", "-U", "postgres", "-O", "root", "gnuai"], check=False)
+    # Non-destructive: create the role/db only when missing — never
+    # drop an existing gnuai (it holds training_data and models).
+    r = subprocess.run(["psql", "-U", "postgres", "-tAc",
+                        "select 1 from pg_roles where rolname='root'"],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip() != "1":
+        run(["psql", "-U", "postgres", "-tAc",
+             "create role root login superuser"], check=False)
+    r = subprocess.run(["psql", "-U", "postgres", "-tAc",
+                        "select 1 from pg_database where datname='gnuai'"],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip() != "1":
+        run(["createdb", "-U", "postgres", "-O", "root", "gnuai"],
+            check=False)
     r = subprocess.run(["psql", "-d", "gnuai", "-tAc", "select current_user"],
                        capture_output=True, text=True)
     ok = r.returncode == 0 and r.stdout.strip() == "root"
@@ -166,6 +181,12 @@ def main():
                     help="do not mount /web")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the plan without executing anything")
+    ap.add_argument("--train", action="store_true",
+                    help="run /entrainement --train once (phase E2) after "
+                         "mounting, so the session starts with a model "
+                         "learned from /db instead of random weights")
+    ap.add_argument("--epochs", type=int, default=50,
+                    help="epochs for the initial --train run (default 50)")
     opts = ap.parse_args()
     global DRY
     DRY = opts.dry_run
@@ -226,10 +247,25 @@ def main():
         except OSError:
             pass
 
+    if opts.train and use_db and os.path.exists(cli_bin):
+        # Phase E2: one batch training run so the interactive session
+        # starts with a .nn learned from /db (loaded on /llm1 and
+        # versioned in the models table by the translator itself).
+        print("initial training: /entrainement --train "
+              f"--epochs {opts.epochs} (phase E2)")
+        script = (f"/entrainement --train --epochs {opts.epochs} "
+                  "--out /root/gnuai-model.nn\n/quit\n")
+        subprocess.run([cli_bin, "--batch", "-", "--db", "/db"],
+                       input=script, text=True, check=False)
+
     print("stack mounted; launching the interactive client "
-          "(/editor /task /submit /status /quit)")
+          "(/reply /entrainement /status /quit)")
     if os.path.exists(cli_bin):
-        os.execv(cli_bin, ["inference", "--mount", "/inference"])
+        argv = ["inference", "--mount", "/inference"]
+        if use_db:
+            argv += ["--db", "/db"]
+        argv += ["--orchestrate", "/orchestrate"]
+        os.execv(cli_bin, argv)
     repl("/inference")
     return 0
 

@@ -99,26 +99,45 @@ def pairs_from_record(rec, n_in, n_out):
     return pairs
 
 
-def load_records(args, n_in, n_out):
-    lines = []
+def record_lines(args):
+    """Raw JSON lines of the training records (cache wins when given)."""
     if args.cache:
-        # An explicit --cache wins over the database: deterministic and
-        # usable off-VM (tests, CI).
         with open(args.cache, encoding='utf-8') as f:
-            lines = [l.strip() for l in f if l.strip().startswith('{')]
-        src = 'cache %s' % args.cache
-    else:
+            return [l.strip() for l in f if l.strip().startswith('{')]
+    try:
+        r = subprocess.run(
+            ['psql', '-d', args.db, '-tA', '-c',
+             'select row_to_json(t) from training_data t order by id'],
+            capture_output=True, text=True, timeout=120)
+        if r.returncode == 0:
+            return [l for l in r.stdout.splitlines() if l.startswith('{')]
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return []
+
+
+def peek_output_width(args):
+    """Width of the first output vector found in the records, else None."""
+    for line in record_lines(args)[:args.max_records]:
         try:
-            r = subprocess.run(
-                ['psql', '-d', args.db, '-tA', '-c',
-                 'select row_to_json(t) from training_data t order by id'],
-                capture_output=True, text=True, timeout=120)
-            if r.returncode == 0:
-                lines = [l for l in r.stdout.splitlines()
-                         if l.startswith('{')]
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        src = 'psql /db (%s)' % args.db
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        content = rec.get('row', rec).get('content')
+        if not content:
+            continue
+        try:
+            c = json.loads(content)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(c, dict) and isinstance(c.get('output'), list):
+            return len(c['output'])
+    return None
+
+
+def load_records(args, n_in, n_out):
+    lines = record_lines(args)
+    src = ('cache %s' % args.cache) if args.cache else 'psql /db (%s)' % args.db
     pairs = []
     for line in lines[:args.max_records]:
         try:
@@ -269,6 +288,14 @@ def main():
     sizes = [int(s) for s in args.topology.split(',')]
     if len(sizes) < 2 or len(sizes) > 8:
         sys.exit('topology must have 2..8 layers')
+    # The output width is a property of the data, not of the topology:
+    # when the records carry output vectors of width W, the last layer
+    # is resized to W (the --topology last value is only a default).
+    w = peek_output_width(args)
+    if w is not None and w != sizes[-1]:
+        print('# output width %d inferred from the data (topology last '
+              'layer %d overridden)' % (w, sizes[-1]), file=sys.stderr)
+        sizes[-1] = w
     pairs = load_records(args, sizes[0], sizes[-1])
     if not pairs:
         sys.exit('no training pairs found (check /db or --cache)')
