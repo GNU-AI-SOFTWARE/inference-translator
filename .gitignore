@@ -91,3 +91,7 @@ tests/test_fs
 # Python bytecode from local runs
 __pycache__/
 *.pyc
+src/inference
+tests/test_client
+tests/test_contract
+tests/test_fs

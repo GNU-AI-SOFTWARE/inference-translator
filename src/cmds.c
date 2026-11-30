@@ -1005,6 +1005,10 @@ static int collect_neurons (char llms[][32], int *nllm, unsigned *in_size);
 static ssize_t db_source (char *buf, size_t bufsz);
 /* defined with /entrainement below; used by /good /bad (phase B4). */
 static int db_store_rec (const char *rec);
+/* defined with /entrainement --from-feedback below; used by the
+   model versioning helper (phase E2). */
+static ssize_t read_whole_file (const char *path, char *buf, size_t bufsz);
+static const char *next_json_object (const char *p, char *obj, size_t objsz);
 
 /* try_extract: when TEXT looks like JSON (object, array, or a fragment
    with "key": boundaries), replace it with the extracted string
@@ -2015,6 +2019,191 @@ training_from_file (const char *path, bool resume)
             "erreurs=%ld\n", path, traites, sautes, doublons, erreurs);
 }
 
+
+/* db_version_model_file — archive a .nn file into /db (table models)
+ * under NAME, with version = max(existing)+1.  The binary payload is
+ * hex-encoded so it survives the JSON/Text round-trip unchanged.
+ * Returns the version written, or 0 on failure. */
+static long
+db_version_model_file (const char *path, const char *name)
+{
+    static char payload[200 * 1024];
+    ssize_t plen = read_whole_file (path, payload, sizeof payload);
+    if (plen <= 0)
+        return 0;
+    static char hex[400 * 1024];
+    for (ssize_t i = 0; i < plen; i++)
+        snprintf (hex + 2 * i, 3, "%02x", (unsigned char) payload[i]);
+    hex[2 * plen] = '\0';
+
+    static char mresp[300000];
+    char mreq[512];
+    long version = 1;
+
+    snprintf (mreq, sizeof mreq,
+              "{\"select\": \"models\", \"where\": {\"name\": "
+              "\"%s\"}, \"limit\": 4096}", name);
+    if (write_root_line (g_db, mreq, strlen (mreq)) == 0
+        && read_root (g_db, mresp, sizeof mresp) >= 0)
+      {
+        const char *mrows = strstr (mresp, "\"rows\":");
+        if (mrows != NULL)
+          {
+            mrows = strchr (mrows + 6, '[');
+            if (mrows != NULL)
+              {
+                const char *q = mrows + 1;
+                char mobj[4096];
+                while ((q = next_json_object (q, mobj, sizeof mobj))
+                       != NULL)
+                  {
+                    double v = 0;
+                    if (inf_json_num_field (mobj, "version", &v) == 0
+                        && (long) v >= version)
+                        version = (long) v + 1;
+                  }
+              }
+          }
+      }
+    char esc[400 * 1024 + 64];
+    json_escape_into (esc, sizeof esc, hex);
+    char mrec[440 * 1024];
+    snprintf (mrec, sizeof mrec,
+              "{\"table\": \"models\", \"row\": {\"name\": \"%s\", "
+              "\"version\": %ld, \"payload\": \"%s\"}}",
+              name, version, hex);
+    if (db_store_rec (mrec) < 0)
+        return 0;
+    return version;
+}
+
+/* training_train — phase E2: /entrainement --train [--epochs N]
+ *   [--topology A,B,C] [--out PATH] [--cache FILE]
+ * Runs the external trainer (scripts/train-from-db.py) on the /db
+ * training pairs, loads the resulting .nn on the first mounted
+ * neuron, and versions it in /db (table models, name
+ * "inference-trained"). */
+static void
+training_train (const char *arg)
+{
+    long epochs = 100;
+    char topo[64] = "10,20,5";
+    char out[512] = "/root/.gnuai-trained.nn";
+    char cache[1024] = "";
+    const char *p = arg + 7;
+
+    while (*p == ' ' || *p == '\t')
+        p++;
+    while (*p != '\0')
+      {
+        if (strncmp (p, "--epochs", 8) == 0)
+          {
+            p += 8;
+            while (*p == ' ' || *p == '\t') p++;
+            epochs = strtol (p, NULL, 10);
+            while (*p != ' ' && *p != '\t' && *p != '\0') p++;
+          }
+        else if (strncmp (p, "--topology", 10) == 0)
+          {
+            p += 10;
+            while (*p == ' ' || *p == '\t') p++;
+            size_t n = 0;
+            while (*p != ' ' && *p != '\t' && *p != '\0'
+                   && n + 1 < sizeof topo)
+              topo[n++] = *p++;
+            topo[n] = '\0';
+          }
+        else if (strncmp (p, "--out", 5) == 0)
+          {
+            p += 5;
+            while (*p == ' ' || *p == '\t') p++;
+            size_t n = 0;
+            while (*p != ' ' && *p != '\t' && *p != '\0'
+                   && n + 1 < sizeof out)
+              out[n++] = *p++;
+            out[n] = '\0';
+          }
+        else if (strncmp (p, "--cache", 7) == 0)
+          {
+            p += 7;
+            while (*p == ' ' || *p == '\t') p++;
+            size_t n = 0;
+            while (*p != ' ' && *p != '\t' && *p != '\0'
+                   && n + 1 < sizeof cache)
+              cache[n++] = *p++;
+            cache[n] = '\0';
+          }
+        else
+          p++;
+      }
+    if (epochs < 1 || epochs > 100000)
+        epochs = 100;
+
+    /* locate the trainer next to the binary: <bindir>/../scripts/ */
+    char script[1280];
+    ssize_t n = readlink ("/proc/self/exe", script, sizeof script - 1);
+    if (n > 0)
+      {
+        script[n] = '\0';
+        char *slash = strrchr (script, '/');
+        if (slash != NULL)
+          {
+            *slash = '\0';
+            char cand[1400];
+            snprintf (cand, sizeof cand, "%s/../scripts/train-from-db.py",
+                      script);
+            if (access (cand, R_OK) == 0)
+                snprintf (script, sizeof script, "%s", cand);
+            else
+                snprintf (script, sizeof script,
+                          "scripts/train-from-db.py");
+          }
+      }
+    else
+      snprintf (script, sizeof script, "scripts/train-from-db.py");
+
+    char cmd[2048];
+    snprintf (cmd, sizeof cmd,
+              "python3 \"%s\" --db %s --out \"%s\" --topology %s "
+              "--epochs %ld%s%s",
+              script,
+              getenv ("INFERENCE_PSQL_DB") != NULL
+                && *getenv ("INFERENCE_PSQL_DB") != '\0'
+                  ? getenv ("INFERENCE_PSQL_DB") : "gnuai",
+              out, topo, epochs,
+              cache[0] != '\0' ? " --cache " : "",
+              cache[0] != '\0' ? cache : "");
+    printf ("  lancement du trainer : %s\n", cmd);
+    if (system (cmd) != 0)
+      {
+        printf ("  ⚠ le trainer a échoué (données /db insuffisantes ?)\n");
+        return;
+      }
+
+    /* load the trained model on the first mounted neuron */
+    char llms[16][32];
+    int nllm = 0;
+    unsigned in_size = 0;
+    if (collect_neurons (llms, &nllm, &in_size) == 0 && nllm >= 1)
+      {
+        char loadcmd[600];
+        snprintf (loadcmd, sizeof loadcmd, "load %s\n", out);
+        if (write_root (llms[0], loadcmd, strlen (loadcmd)) == 0)
+          {
+            char st[8192];
+            if (read_root (llms[0], st, sizeof st) >= 0)
+                printf ("  modèle chargé sur %s\n", llms[0]);
+          }
+      }
+
+    long v = db_version_model_file (out, "inference-trained");
+    if (v > 0)
+        printf ("  modèle versionné dans /db (models inference-trained v%ld)\n",
+                v);
+    else
+        printf ("  ⚠ modèle non versionné dans /db\n");
+}
+
 /* --- /entrainement --from-feedback (phase B4) ---------------------------
  *
  * Re-ingests the positively rated /reply exchanges (feedback rows
@@ -2251,6 +2440,13 @@ cmd_training_impl (const char *arg)
                 "               téléchargé dans [dossier-local] (défaut ./data)\n");
         return;
       }
+    /* Phase E2: /entrainement --train [--epochs N] [--topology A,B,C]
+     *   [--out PATH] [--cache FILE] */
+    if (strncmp (arg, "--train", 7) == 0)
+      {
+        training_train (arg);
+        return;
+      }
     /* Phase B3: --from FILE [--resume] [--cron "EXPR"] */
     if (strncmp (arg, "--from", 6) == 0)
       {
@@ -2324,6 +2520,7 @@ cmd_training_impl (const char *arg)
       {
         printf ("  usage: /entrainement URL|hf://... [dossier-local]\n"
                 "         /entrainement --from FILE [--resume] "
+                "         /entrainement --train [--epochs N] [--out PATH]\n"
                 "[--cron \"EXPR\"]\n");
         return;
       }

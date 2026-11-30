@@ -101,20 +101,24 @@ def pairs_from_record(rec, n_in, n_out):
 
 def load_records(args, n_in, n_out):
     lines = []
-    try:
-        r = subprocess.run(
-            ['psql', '-d', args.db, '-tA', '-c',
-             'select row_to_json(t) from training_data t order by id'],
-            capture_output=True, text=True, timeout=120)
-        if r.returncode == 0:
-            lines = [l for l in r.stdout.splitlines() if l.startswith('{')]
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    src = 'psql /db (%s)' % args.db
-    if not lines and args.cache:
+    if args.cache:
+        # An explicit --cache wins over the database: deterministic and
+        # usable off-VM (tests, CI).
         with open(args.cache, encoding='utf-8') as f:
             lines = [l.strip() for l in f if l.strip().startswith('{')]
         src = 'cache %s' % args.cache
+    else:
+        try:
+            r = subprocess.run(
+                ['psql', '-d', args.db, '-tA', '-c',
+                 'select row_to_json(t) from training_data t order by id'],
+                capture_output=True, text=True, timeout=120)
+            if r.returncode == 0:
+                lines = [l for l in r.stdout.splitlines()
+                         if l.startswith('{')]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        src = 'psql /db (%s)' % args.db
     pairs = []
     for line in lines[:args.max_records]:
         try:
