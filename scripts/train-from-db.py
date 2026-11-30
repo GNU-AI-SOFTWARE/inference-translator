@@ -36,6 +36,13 @@ import sys
 RESET_POTENTIAL = -80.0          # neuron.h RESET_POTENTIAL
 NET_FILE_MAGIC = 0x4E455552     # 'N' 'E' 'U' 'R'
 NET_FILE_VERSION = 2
+NET_FILE_VERSION_TRAINED = 5    # phase C2: v4 payload + train trailer
+NET_TRAIN_MAGIC = 0x35524E54    # 'T' 'R' 'N' '5'
+NET_TRAIN_VERSION = 1
+MAX_LAYERS = 8
+DEFAULT_TAU = 20.0
+DEFAULT_DT = 1.0
+DEFAULT_F_MAX = 50.0
 
 
 def sigmoid(x):
@@ -84,6 +91,17 @@ def pairs_from_record(rec, n_in, n_out):
         if isinstance(out, list) and len(out) == n_out:
             pairs.append((text_to_vec(str(c['input']), n_in),
                           [float(x) for x in out]))
+        return pairs
+    if isinstance(c, str) and 'goal:' in c and 'answer:' in c:
+        # world-agent transcript (agent://run-N): goal -> final answer
+        goal = answer = None
+        for line in c.splitlines():
+            if line.startswith('goal:'):
+                goal = line[len('goal:'):].strip()
+            elif line.startswith('answer:'):
+                answer = line[len('answer:'):].strip()
+        if goal and answer:
+            pairs.append((text_to_vec(goal, n_in), text_to_vec(answer, n_out)))
         return pairs
     if isinstance(c, str) and ('human:' in c or 'gpt:' in c
                               or 'user:' in c or 'assistant:' in c):
@@ -224,12 +242,16 @@ class MLP:
                 print('# epoch %d/%d  mse=%.6f'
                       % (ep + 1, epochs, loss / max(1, len(pairs))),
                       file=sys.stderr)
+        return loss / max(1, len(pairs))
 
 
-def write_nn(path, sizes, mlp):
-    """Serialize in the .nn v2 layout of network_save_fd (neuron.c):
-    magic, version, 32-byte NetworkTopology, totals, offsets, then
-    voltages/weights/biases as float32."""
+def write_nn(path, sizes, mlp, train=None):
+    """Serialize as .nn v5 (phase C2): the v4 payload of
+    network_save_fd (neuron.c) — v2 core + the v4 dynamics block —
+    plus the fixed 48-byte training trailer (lr, epochs, final loss,
+    timestamp).  Loadable by neuron-translator >= v5 support; the
+    weight layout is unchanged."""
+    train = train or {}
     lc = len(sizes)
     tn = sum(sizes)
     tw = sum(sizes[i] * sizes[i - 1] for i in range(1, lc))
@@ -244,7 +266,7 @@ def write_nn(path, sizes, mlp):
     for i in range(1, lc):
         bo.append(bo[-1] + sizes[i])
     out = bytearray()
-    out += struct.pack('<I H', NET_FILE_MAGIC, NET_FILE_VERSION)
+    out += struct.pack('<I H', NET_FILE_MAGIC, NET_FILE_VERSION_TRAINED)
     topo = (struct.pack('<B', lc) + b'\x00'
             + struct.pack('<8H', *(sizes + [0] * (8 - lc)))
             + struct.pack('<HH', sizes[0], sizes[-1])
@@ -266,10 +288,48 @@ def write_nn(path, sizes, mlp):
         bf.extend(mlp.B[l - 1])
     out += struct.pack('<%df' % tw, *wf)
     out += struct.pack('<%df' % tb, *bf)
+    # v4 dynamics block (defaults: plain feedforward behavior)
+    out += struct.pack('<%df' % tn, *([0.0] * tn))          # state
+    out += struct.pack('<%df' % tn, *([0.0] * tn))          # energy
+    out += struct.pack('<dd', DEFAULT_TAU, DEFAULT_DT)      # tau, dt
+    out += struct.pack('<qq', 0, 0)                          # last input ts
+    out += struct.pack('<%df' % MAX_LAYERS, *([1.0] * MAX_LAYERS))  # mod
+    out += struct.pack('<d', 0.0)                            # energy budget
+    out += struct.pack('<?', False)                          # rate mode
+    out += struct.pack('<d', DEFAULT_F_MAX)                  # f_max
+    out += struct.pack('<ii', -1, -1)                        # rec src/dst
+    out += struct.pack('<Q', 0)                             # rec weights
+    # v5 trailer: training metadata
+    import time as _time
+    out += struct.pack('<IHH', NET_TRAIN_MAGIC, NET_TRAIN_VERSION, 0)
+    out += struct.pack('<dQdq', train.get('lr', 0.0),
+                       train.get('epochs', 0), train.get('loss', 0.0),
+                       int(train.get('at', _time.time())))
+    out += struct.pack('<II', 0, 0)
+    assert len(out) >= 48
     with open(path, 'wb') as f:
         f.write(out)
-    print('# wrote %s (%d bytes, topology %s, %d weights)'
+    print('# wrote %s (%d bytes, .nn v5, topology %s, %d weights)'
           % (path, len(out), ','.join(map(str, sizes)), tw), file=sys.stderr)
+
+
+def archive_model(db, name, path):
+    """Insert the model into the /db `models` table (name, version =
+    max+1, payload hex) — versioned deployment per PLAN phase B4."""
+    import subprocess as _sp
+    payload = open(path, 'rb').read().hex()
+    sql = ("insert into models (name, version, payload) values "
+           "('%s', (select coalesce(max(version), 0) + 1 from models "
+           "where name = '%s'), decode('%s', 'hex'))"
+           % (name, name, payload))
+    r = _sp.run(['psql', '-d', db, '-tA', '-c', sql],
+                capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        print('# archive failed: %s' % r.stderr.strip(), file=sys.stderr)
+        return None
+    print('# archived %s as models/%s version %s'
+          % (path, name, r.stdout.strip()), file=sys.stderr)
+    return r.stdout.strip()
 
 
 def main():
@@ -283,6 +343,10 @@ def main():
     ap.add_argument('--max-records', type=int, default=100000)
     ap.add_argument('--check', action='store_true',
                     help='print the forward pass of the first pair after training')
+    ap.add_argument('--archive', action='store_true',
+                    help='archive the model into the /db models table')
+    ap.add_argument('--name', default='inference-trained',
+                    help='model name for --archive')
     args = ap.parse_args()
 
     sizes = [int(s) for s in args.topology.split(',')]
@@ -300,8 +364,12 @@ def main():
     if not pairs:
         sys.exit('no training pairs found (check /db or --cache)')
     mlp = MLP(sizes)
-    mlp.train(pairs, args.epochs, args.lr)
-    write_nn(args.out, sizes, mlp)
+    final_loss = mlp.train(pairs, args.epochs, args.lr)
+    write_nn(args.out, sizes, mlp,
+             train={'lr': args.lr, 'epochs': args.epochs,
+                    'loss': final_loss})
+    if args.archive:
+        archive_model(args.db, args.name, args.out)
     if args.check:
         x, t = pairs[0]
         y = mlp.forward(x)[-1]
