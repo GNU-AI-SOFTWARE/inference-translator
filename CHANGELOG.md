@@ -18,6 +18,15 @@ par un bump de `version`.
 
 ## [Unreleased]
 
+### Ajouté (post-0.1.2)
+
+- **Trainer v5 (C2)** : `train-from-db.py` émet du `.nn` v5 (payload v4 +
+  trailer TRN5 : lr, epochs, loss finale), lit les transcriptions
+  `agent://run-N`, `--archive` versionne le modèle dans `models`
+- **Sécurité** : le trainer est lancé en fork/execvp (plus de `system()`,
+  plus d'injection shell via --out/--cache/--topology) ; stash stdin borné
+- `tests/test_security.sh` : régression d'injection + entrées hostiles
+
 ### Ajouté
 
 - **`/reply` façon LLM même sans neurone** : quand aucun `/llm<N>` n'est
