@@ -607,6 +607,66 @@ db_store_and_report (const char *rec)
 
 /* /stats - real-time CPU/memory/IO display: redraw every second,
    any key leaves the monitor. */
+/* stats_llm_fleet — probe /llm1..32 and report each mounted neuron's
+ * topology and weight count (dense Weights:, or logical + nnz for a
+ * sparse v3 model), plus fleet totals.  Pure reads: an unmounted or
+ * silent node is simply skipped. */
+static void
+stats_llm_fleet (void)
+{
+    unsigned long long total_weights = 0;
+    int mounted = 0;
+
+    printf ("LLM  : flotte /llm1..32\n");
+    for (int i = 1; i <= 32; i++)
+      {
+        char node[16], probe[8192];
+
+        snprintf (node, sizeof node, "/llm%d", i);
+        if (read_root (node, probe, sizeof probe) <= 0
+            || strstr (probe, "Neuron") == NULL)
+          continue;
+        mounted++;
+        /* topology line: "Network: 3 layers, 10, 20, 5 (sparse v3, ...)" */
+        const char *net = strstr (probe, "Network:");
+        /* weights line: "Memory: ... Weights: 1001000000000" */
+        const char *wline = strstr (probe, "Weights:");
+        unsigned long long w = 0;
+        int nnz = -1;
+
+        if (wline != NULL)
+            w = strtoull (wline + 8, NULL, 10);
+        {
+            const char *sp = strstr (probe, "nnz=");
+
+            if (sp != NULL)
+                nnz = atoi (sp + 4);
+        }
+        total_weights += w;
+        {
+            char topline[256];
+            size_t tl = 0;
+
+            if (net != NULL)
+              {
+                net += 9;
+                while (net[tl] != '\0' && net[tl] != '\n'
+                       && tl + 1 < sizeof topline)
+                  {
+                    topline[tl] = net[tl];
+                    tl++;
+                  }
+              }
+            topline[tl] = '\0';
+            printf ("  %-6s poids=%llu%s  %s\n", node, w,
+                    nnz >= 0 ? " (sparsique, nnz materialises)" : "",
+                    tl > 0 ? topline : "?");
+        }
+      }
+    printf ("LLM  : %d neurone(s) monté(s), %llu poids au total\n",
+            mounted, total_weights);
+}
+
 void
 cmd_stats (void)
 {
@@ -620,6 +680,7 @@ cmd_stats (void)
         if (color)
             printf ("\033[H");              /* home, redraw in place */
         printf ("inference - /stats (une touche pour quitter)\n%s", buf);
+        stats_llm_fleet ();
         fflush (stdout);
         fd_set fds;
         FD_ZERO (&fds);
