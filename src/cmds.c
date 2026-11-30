@@ -39,6 +39,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <unistd.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -228,6 +230,50 @@ shell_quote (char *dst, size_t dstsz, const char *s)
       }
     dst[n++] = '\'';
     dst[n] = '\0';
+}
+
+/* run_python — run the trainer WITHOUT a shell: fork + execvp, so no
+ * argument value (/--out, /--cache, /--topology, db name) can ever be
+ * interpreted by /bin/sh (injection).  Returns the exit status, or -1. */
+static int
+run_python (const char *script, const char *db, const char *out,
+            const char *topo, long epochs, const char *cache)
+{
+  char ep[24];
+  char *argv[16];
+  int i = 0;
+  pid_t pid;
+  int st = -1;
+
+  snprintf (ep, sizeof ep, "%ld", epochs);
+  argv[i++] = (char *) "python3";
+  argv[i++] = (char *) script;
+  argv[i++] = (char *) "--db";
+  argv[i++] = (char *) db;
+  argv[i++] = (char *) "--out";
+  argv[i++] = (char *) out;
+  argv[i++] = (char *) "--topology";
+  argv[i++] = (char *) topo;
+  argv[i++] = (char *) "--epochs";
+  argv[i++] = ep;
+  if (cache != NULL && cache[0] != '\0')
+    {
+      argv[i++] = (char *) "--cache";
+      argv[i++] = (char *) cache;
+    }
+  argv[i] = NULL;
+
+  pid = fork ();
+  if (pid < 0)
+    return -1;
+  if (pid == 0)
+    {
+      execvp ("python3", argv);
+      _exit (127);
+    }
+  while (waitpid (pid, &st, 0) < 0 && errno == EINTR)
+    ;
+  return WIFEXITED (st) ? WEXITSTATUS (st) : -1;
 }
 
 /* narrate_path — narration for an absolute path outside g_mount
@@ -2162,19 +2208,15 @@ training_train (const char *arg)
     else
       snprintf (script, sizeof script, "scripts/train-from-db.py");
 
-    char cmd[2048];
-    snprintf (cmd, sizeof cmd,
-              "python3 \"%s\" --db %s --out \"%s\" --topology %s "
-              "--epochs %ld%s%s",
-              script,
-              getenv ("INFERENCE_PSQL_DB") != NULL
-                && *getenv ("INFERENCE_PSQL_DB") != '\0'
-                  ? getenv ("INFERENCE_PSQL_DB") : "gnuai",
-              out, topo, epochs,
-              cache[0] != '\0' ? " --cache " : "",
-              cache[0] != '\0' ? cache : "");
-    printf ("  lancement du trainer : %s\n", cmd);
-    if (system (cmd) != 0)
+    const char *db = getenv ("INFERENCE_PSQL_DB") != NULL
+                     && *getenv ("INFERENCE_PSQL_DB") != '\0'
+                       ? getenv ("INFERENCE_PSQL_DB") : "gnuai";
+    /* log only — the run itself is a fork/execvp, never a shell */
+    printf ("  lancement du trainer : python3 %s --db %s --out %s "
+            "--topology %s --epochs %ld%s\n",
+            script, db, out, topo, epochs,
+            cache[0] != '\0' ? " --cache …" : "");
+    if (run_python (script, db, out, topo, epochs, cache) != 0)
       {
         printf ("  ⚠ le trainer a échoué (données /db insuffisantes ?)\n");
         return;
