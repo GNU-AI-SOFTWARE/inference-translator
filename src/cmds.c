@@ -651,6 +651,67 @@ db_store_and_report (const char *rec)
       }
 }
 
+/* /conversation — phase 5.1: multi-turn conversation between the /llm
+ * instances, driven by the orchestrator ({"command": "conversation"}).
+ * The transcript is archived in /db as conversation://run-N by the
+ * orchestrator; here we submit and display the answer. */
+void
+cmd_conversation (const char *arg)
+{
+    long rounds = 4;
+
+    if (arg != NULL && *arg != '\0')
+      {
+        char *end = NULL;
+        long v = strtol (arg, &end, 10);
+
+        if (end == arg || v < 1 || v > 64)
+          {
+            printf ("  usage: /conversation [rounds 1..64] — 4 par défaut\n");
+            return;
+          }
+        rounds = v;
+      }
+    char cmd[512];
+
+    /* The descriptor is nested under "run" (frozen command shape:
+     * a bare descriptor key would rewind and swallow the command). */
+    snprintf (cmd, sizeof cmd,
+              "{\"command\": \"conversation\", \"rounds\": %ld, "
+              "\"run\": {\"instances\": 4, \"topologies\": [\"4,4,2\"], "
+              "\"input\": [0.5, 0.25, 0.75, 0.1], \"aggregate\": \"mean\"}}",
+              rounds);
+    static char resp[INF_JSON_MAX * 4];
+    ssize_t n;
+
+    narrate_path ("write", g_orch);
+    n = orch_command (cmd, resp, sizeof resp);
+    if (n < 0)
+      {
+        printf ("  orchestrateur injoignable: %s non monté ?\n"
+                "  settrans -a %s orchestrator-translator ...\n",
+                g_orch, g_orch);
+        return;
+      }
+    narrate_path ("read", g_orch);
+    resp[n] = '\0';
+    resp[strcspn (resp, "\r\n")] = '\0';
+    char hl[INF_JSON_MAX * 4];
+
+    inf_json_highlight (hl, sizeof hl, resp, inf_client_color ());
+    printf ("  conversation (%ld tour%s) : %s\n", rounds,
+            rounds > 1 ? "s" : "", hl);
+    double run_id = 0;
+
+    if (inf_json_num_field (resp, "run_id", &run_id) == 0 && run_id > 0)
+      printf ("  run #%.0f — transcription archivée dans /db "
+              "(conversation://run-%.0f)\n", run_id, run_id);
+    double failed = 0;
+
+    if (inf_json_num_field (resp, "failed_round", &failed) == 0 && failed > 0)
+      printf ("  échec au tour %.0f\n", failed);
+}
+
 /* /stats - real-time CPU/memory/IO display: redraw every second,
    any key leaves the monitor. */
 /* stats_llm_fleet — probe /llm1..32 and report each mounted neuron's
@@ -726,6 +787,29 @@ cmd_stats (void)
         if (color)
             printf ("\033[H");              /* home, redraw in place */
         printf ("inference - /stats (une touche pour quitter)\n%s", buf);
+        /* Data-center block (phase 5.1): live /orchestrate status —
+         * fleet online, node count, queue length, current run. */
+        {
+            static char st[INF_JSON_MAX];
+
+            if (orch_command ("{\"command\": \"status\"}", st, sizeof st) >= 0)
+              {
+                char state[64] = "";
+
+                if (inf_json_str_field (st, "state", state, sizeof state) == 0)
+                  {
+                    double rid = 0, online = 0, nodes = 0, qlen = 0;
+
+                    (void) inf_json_num_field (st, "run_id", &rid);
+                    (void) inf_json_num_field (st, "online", &online);
+                    (void) inf_json_num_field (st, "nodes", &nodes);
+                    (void) inf_json_num_field (st, "queue_len", &qlen);
+                    printf ("DC   : run #%.0f, état=%s, nœuds=%.0f, "
+                            "flotte online=%.0f, file=%d\n",
+                            rid, state, nodes, online, (int) qlen);
+                  }
+              }
+          }
         stats_llm_fleet ();
         fflush (stdout);
         fd_set fds;

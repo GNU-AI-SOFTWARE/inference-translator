@@ -1,3 +1,10 @@
+- [x] Phase 5.1 CLI data center (2026-12-02) : `/conversation [rounds]`
+      (commande `conversation` de /orchestrate, descripteur imbriqué sous
+      `"run"`, écriture O_APPEND — les nœuds Hurd refusent O_TRUNC —,
+      réponse lue avec poll anti-slot-périmé via `orch_command`) ;
+      `/stats` gagne un bloc DC (run/état/nœuds/flotte online/file) lu
+      depuis /orchestrate.  Tests : `test_dc_cli.sh` (hôte --batch +
+      VM GNUAI_VM_TEST=1), `make check` 9/9.
 <!--
 SPDX-License-Identifier: GPL-3.0-or-later
 Copyright (C) 2026 Claire Ivanenka <claire@gnu-ai.org>

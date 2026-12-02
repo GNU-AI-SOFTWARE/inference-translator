@@ -269,12 +269,12 @@ main (void)
 
     /* --- Frozen tables ------------------------------------------- */
 
-    /* phase B4 added /good and /bad: 22 slash commands */
-    bool actions_ok = inf_actions_count == 22;
+    /* phase B4 added /good and /bad (22), phase 5.1 adds /conversation (23) */
+    bool actions_ok = inf_actions_count == 23;
     for (size_t i = 0; i < inf_actions_count; i++)
         if (inf_actions[i].command[0] != '/')
             actions_ok = false;
-    check ("frozen tables: 22 slash commands, expressions, task rules",
+    check ("frozen tables: 23 slash commands, expressions, task rules",
            actions_ok
            && inf_exprs_count >= 1
            && strcmp (inf_exprs[0].pattern, INF_URL_REGEX) == 0

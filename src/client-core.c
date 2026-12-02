@@ -94,6 +94,8 @@ inf_client_parse_command (const char *line, char *arg, size_t argsz)
                 cmd = INF_CMD_LEARN_CODE;
             else if (strcmp (inf_actions[i].command, "/watch") == 0)
                 cmd = INF_CMD_WATCH;
+            else if (strcmp (inf_actions[i].command, "/conversation") == 0)
+                cmd = INF_CMD_CONVERSATION;
             else if (strcmp (inf_actions[i].command, "/history") == 0)
                 cmd = INF_CMD_HISTORY;
             else if (strcmp (inf_actions[i].command, "/uptime") == 0)
@@ -121,7 +123,8 @@ inf_client_parse_command (const char *line, char *arg, size_t argsz)
                  || cmd == INF_CMD_LEARN || cmd == INF_CMD_READ_CODE
                  || cmd == INF_CMD_LEARN_CODE || cmd == INF_CMD_TRAINING
                  || cmd == INF_CMD_REPLY || cmd == INF_CMD_HF
-                 || cmd == INF_CMD_DB || cmd == INF_CMD_CODE)
+                 || cmd == INF_CMD_DB || cmd == INF_CMD_CODE
+                 || cmd == INF_CMD_CONVERSATION)
                 && arg != NULL && argsz > 0)
               {
                 /* No space in the line ("/task" alone): sp is NULL, the

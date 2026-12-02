@@ -227,6 +227,7 @@ enum inf_client_cmd
     INF_CMD_CODE,
     INF_CMD_GOOD,
     INF_CMD_BAD,
+    INF_CMD_CONVERSATION,
     INF_CMD_UNKNOWN
 };
 

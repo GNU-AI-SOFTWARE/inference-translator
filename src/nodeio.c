@@ -38,6 +38,7 @@
 #include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -222,6 +223,55 @@ orch_read (const char *node, char *out, size_t outsz)
         return -1;
     return read_node_m (g_orch, "", out, outsz);
 }
+/* orch_command — submit one JSON command line to /orchestrate and
+ * read the response slot back.  Translator nodes take O_APPEND writes
+ * only (a plain O_TRUNC write answers EROFS on Hurd), one command per
+ * line.  After the write the slot may still hold the previous answer,
+ * so poll briefly until the content changes (or an invalid/run answer
+ * shows up).  Returns the response length, or -1 when the node is not
+ * mounted / not writable. */
+ssize_t
+orch_command (const char *line, char *out, size_t outsz)
+{
+    static char baseline[INF_JSON_MAX];
+    ssize_t blen = read_node_m (g_orch, "", baseline, sizeof baseline - 1);
+
+    if (blen >= 0)
+        baseline[blen] = '\0';
+    int fd = open (g_orch, O_WRONLY | O_APPEND);
+
+    if (fd < 0)
+        return -1;
+    size_t len = strlen (line);
+    ssize_t w = write (fd, line, len);
+
+    if (w == (ssize_t) len)
+        w = write (fd, "\n", 1);
+    close (fd);
+    if (w != 1 && w != (ssize_t) len + 1)
+      {
+        errno = EIO;
+        return -1;
+      }
+    for (int i = 0; i < 50; i++)
+      {
+        ssize_t n = read_node_m (g_orch, "", out, outsz - 1);
+
+        if (n > 0)
+          {
+            out[n] = '\0';
+            if ((blen < 0 || strcmp (out, baseline) != 0)
+                && (strstr (out, "\"invalid\"") != NULL
+                    || strstr (out, "\"command\"") != NULL
+                    || strstr (out, "\"run_id\"") != NULL
+                    || strstr (out, "\"state\"") != NULL))
+              return n;
+          }
+        usleep (100 * 1000);
+      }
+    return read_node_m (g_orch, "", out, outsz - 1);
+}
+
 /* Write/read the root of a mount (node ""), e.g. the /db translator. */
 int
 write_root (const char *mount, const char *data, size_t len)
