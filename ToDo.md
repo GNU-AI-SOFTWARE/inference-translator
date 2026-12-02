@@ -1,3 +1,7 @@
+- [x] Phase 5.2 feedback idempotent (2026-12-02) : `db_store_rec` lit
+      /db avec poll anti-slot-périmé ; `write_root` passe en O_APPEND
+      (les nœuds Hurd refusent O_TRUNC/EROFS).  E2E VM : `/reply` puis
+      2× `/good` → 1 seule ligne `feedback` dans /db (`test_dc_cli.sh`).
 - [x] Phase 5.1 CLI data center (2026-12-02) : `/conversation [rounds]`
       (commande `conversation` de /orchestrate, descripteur imbriqué sous
       `"run"`, écriture O_APPEND — les nœuds Hurd refusent O_TRUNC —,

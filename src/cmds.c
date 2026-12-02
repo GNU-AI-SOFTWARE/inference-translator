@@ -1950,11 +1950,26 @@ static int
 db_store_rec (const char *rec)
 {
     char resp[2048];
+    char baseline[2048];
+    ssize_t blen;
 
+    /* The slot may still hold the previous answer right after the
+     * write: poll until it changes (like orch_command). */
+    blen = read_root (g_db, baseline, sizeof baseline);
+    if (blen >= 0)
+        baseline[blen < (ssize_t) sizeof baseline - 1 ? blen
+                 : (ssize_t) sizeof baseline - 1] = '\0';
     if (write_root_line (g_db, rec, strlen (rec)) != 0)
         return -1;
-    if (read_root (g_db, resp, sizeof resp) < 0)
-        return -1;
+    for (int i = 0; i < 50; i++)
+      {
+        if (read_root (g_db, resp, sizeof resp) < 0)
+            return -1;
+        resp[strcspn (resp, "\r\n")] = '\0';
+        if (blen < 0 || strcmp (resp, baseline) != 0)
+            break;
+        usleep (100 * 1000);
+      }
     resp[strcspn (resp, "\r\n")] = '\0';
     if (strstr (resp, "\"duplicate\"") != NULL)
         return 0;

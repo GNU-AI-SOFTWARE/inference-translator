@@ -278,7 +278,9 @@ write_root (const char *mount, const char *data, size_t len)
 {
     char path[4096];
     snprintf (path, sizeof path, "%s", mount);
-    int fd = open (path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    /* O_APPEND, never O_TRUNC: Hurd translator nodes answer EROFS to a
+     * truncating write (one command per appended line, like gnuai.sh). */
+    int fd = open (path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0)
         return -1;
     size_t off = 0;

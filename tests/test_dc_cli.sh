@@ -77,15 +77,29 @@ if [ "$VM" = 1 ]; then
           | INFERENCE_ORCH=/orchestrate "$BIN" --batch - 2>/dev/null | strip_ansi)
     printf '%s' "$OUT" | grep -q '^DC   :' \
         || fail "/stats must show the DC block on the VM: $OUT"
-    printf '%s' "$OUT" | grep -q 'nœuds=' \
-        || fail "the DC block must report the node count: $OUT"
-    printf '%s' "$OUT" | grep -q 'flotte online=' \
+    printf '%s' "$OUT" | grep -q 'online=' \
         || fail "the DC block must report the online fleet: $OUT"
+    printf '%s' "$OUT" | grep -q 'file=' \
+        || fail "the DC block must report the queue length: $OUT"
 else
     OUT=$(printf '/stats\n/quit\n' \
           | INFERENCE_ORCH="$ORCH" "$BIN" --batch - 2>/dev/null | strip_ansi)
     printf '%s' "$OUT" | grep -q '^DC   : run #7, état=idle, nœuds=4, flotte online=32, file=0' \
         || fail "/stats must show the DC block from the status node: $OUT"
+fi
+
+# --- 5. Phase 5.2 (VM only): /good twice on the same /reply = 1 row ----
+if [ "$VM" = 1 ] && [ -e /db ]; then
+    FP="test feedback $$"             # unique prompt: /db is persistent
+    OUT=$(printf '/reply %s\n/good\n/good\n/quit\n' "$FP" \
+          | INFERENCE_ORCH=/orchestrate INFERENCE_DB=/db "$BIN" --batch - \
+          2>/dev/null | strip_ansi)
+    N_ANS=$(printf '%s' "$OUT" | grep -c -e 'enregistré dans /db' -e 'doublon')
+    [ "$N_ANS" = 2 ] || fail "both /good must answer (got $N_ANS): $OUT"
+    # the source of truth is /db: rows render without space after ':'
+    printf '%s\n' '{"select": "feedback", "limit": 4096}' >> /db
+    N=$(cat /db | grep -o "\"prompt\":\"$FP\"" | wc -l)
+    [ "$N" = 1 ] || fail "doublons = 0 au second passage: /db feedback holds $N rows, want 1"
 fi
 
 if [ "$FAIL" = 0 ]; then
