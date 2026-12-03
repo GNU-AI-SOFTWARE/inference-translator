@@ -17,6 +17,16 @@
 #   python3 scripts/train-from-db.py --cache ~/.inference-training.ndjson \
 #       --topology 10,20,5 --epochs 200 --out /tmp/model.nn
 #
+# Phase 7.3 (incremental training):
+#   python3 scripts/train-from-db.py --curated 3 --epochs 50 \
+#       --out /tmp/model.nn --archive --name inference-trained
+#   python3 scripts/train-from-db.py --curated 3 --init /tmp/model.nn \
+#       --adamw --epochs 20 --out /tmp/model2.nn --archive
+# --curated N trains only on the training_data ids selected by
+# `curate` dataset N (curated_datasets.selection); --init resumes from
+# a previous .nn (incremental); --momentum / --adamw select the
+# optimizer (default plain SGD).
+#
 # Sources, in order: psql on the base behind /db (--db gnuai), then a
 # local NDJSON cache (--cache).  Records are either /entrainement pairs
 # {"input": "...", "output": [...]} or conversations ("human: ..." /
@@ -118,17 +128,28 @@ def pairs_from_record(rec, n_in, n_out):
 
 
 def record_lines(args):
-    """Raw JSON lines of the training records (cache wins when given)."""
+    """Raw JSON lines of the training records (cache wins when given).
+
+    With --curated N, only the training_data rows whose id appears in
+    curated_datasets.selection (written by the /db `curate` command,
+    phase 7.2) are fetched."""
     if args.cache:
         with open(args.cache, encoding='utf-8') as f:
             return [l.strip() for l in f if l.strip().startswith('{')]
+    if args.curated is not None:
+        sql = ('select row_to_json(t) from training_data t where t.id in '
+               '(select jsonb_array_elements_text(c.selection)::bigint '
+               'from curated_datasets c where c.id = %d) order by t.id'
+               % args.curated)
+    else:
+        sql = 'select row_to_json(t) from training_data t order by id'
     try:
         r = subprocess.run(
-            ['psql', '-d', args.db, '-tA', '-c',
-             'select row_to_json(t) from training_data t order by id'],
+            ['psql', '-d', args.db, '-tA', '-c', sql],
             capture_output=True, text=True, timeout=120)
         if r.returncode == 0:
             return [l for l in r.stdout.splitlines() if l.startswith('{')]
+        print('# psql failed: %s' % r.stderr.strip(), file=sys.stderr)
     except (OSError, subprocess.TimeoutExpired):
         pass
     return []
@@ -155,7 +176,13 @@ def peek_output_width(args):
 
 def load_records(args, n_in, n_out):
     lines = record_lines(args)
-    src = ('cache %s' % args.cache) if args.cache else 'psql /db (%s)' % args.db
+    if args.cache:
+        src = 'cache %s' % args.cache
+    elif args.curated is not None:
+        src = ('psql /db (%s) curated_datasets[%d] selection'
+               % (args.db, args.curated))
+    else:
+        src = 'psql /db (%s)' % args.db
     pairs = []
     for line in lines[:args.max_records]:
         try:
@@ -207,9 +234,14 @@ class MLP:
             acts.append(curr)
         return acts
 
-    def train(self, pairs, epochs, lr, seed=1234):
+    def train(self, pairs, epochs, lr, seed=1234, momentum=0.0,
+              adamw=False):
+        """Backprop with a selectable optimizer: plain SGD (default),
+        SGD+momentum (--momentum), or AdamW (--adamw).  Per-sample
+        updates, deterministic under a fixed seed."""
         rng = random.Random(seed)
         L = len(self.sizes) - 1
+        opt = _Optimizer(self, lr, momentum, adamw)
         for ep in range(epochs):
             rng.shuffle(pairs)
             loss = 0.0
@@ -230,19 +262,86 @@ class MLP:
                             s += self.W[l][n][p] * nxt[n]
                         d.append(s * a[p] * (1.0 - a[p]))
                     deltas[l - 1] = d
-                for l in range(1, L + 1):
-                    for n in range(self.sizes[l]):
-                        dn = deltas[l - 1][n]
-                        row = self.W[l - 1][n]
-                        for p in range(self.sizes[l - 1]):
-                            row[p] -= lr * dn * acts[l - 1][p]
-                        self.B[l - 1][n] -= lr * dn
+                # per-sample gradients, then one optimizer step
+                gW = [[[deltas[l - 1][n] * acts[l - 1][p]
+                        for p in range(self.sizes[l - 1])]
+                       for n in range(self.sizes[l])]
+                      for l in range(1, L + 1)]
+                gB = [[deltas[l - 1][n] for n in range(self.sizes[l])]
+                      for l in range(1, L + 1)]
+                opt.step(self, gW, gB)
                 loss += sum((out[n] - t[n]) ** 2 for n in range(len(t)))
             if ep % max(1, epochs // 10) == 0 or ep == epochs - 1:
-                print('# epoch %d/%d  mse=%.6f'
-                      % (ep + 1, epochs, loss / max(1, len(pairs))),
+                print('# epoch %d/%d  mse=%.6f  opt=%s'
+                      % (ep + 1, epochs, loss / max(1, len(pairs)),
+                         opt.name),
                       file=sys.stderr)
         return loss / max(1, len(pairs))
+
+
+class _Optimizer:
+    """Per-sample optimizer over the nested W/B structure.
+
+    sgd:      w -= lr * g
+    momentum: v = mu * v - lr * g ; w += v
+    adamw:    Adam with decoupled weight decay (wd = 0.01), the
+              standard choice for incremental training (phase 7.3)."""
+
+    BETA1, BETA2, EPS, WD = 0.9, 0.999, 1e-8, 0.01
+
+    def __init__(self, mlp, lr, momentum, adamw):
+        self.lr = lr
+        self.momentum = momentum
+        self.adamw = adamw
+        self.name = ('adamw' if adamw else
+                     ('momentum' if momentum > 0.0 else 'sgd'))
+        self.t = 0
+        self.vW = [[[0.0] * len(r) for r in layer] for layer in mlp.W]
+        self.vB = [[0.0] * len(v) for v in mlp.B]
+        self.mW = [[[0.0] * len(r) for r in layer] for layer in mlp.W]
+        self.mB = [[0.0] * len(v) for v in mlp.B]
+        self.sW = [[[0.0] * len(r) for r in layer] for layer in mlp.W]
+        self.sB = [[0.0] * len(v) for v in mlp.B]
+
+    def step(self, mlp, gW, gB):
+        self.t += 1
+        bc1 = 1.0 - self.BETA1 ** self.t
+        bc2 = 1.0 - self.BETA2 ** self.t
+        for l in range(len(mlp.W)):
+            for n in range(len(mlp.W[l])):
+                row, grow = mlp.W[l][n], gW[l][n]
+                vrow, mrow, srow = (self.vW[l][n], self.mW[l][n],
+                                    self.sW[l][n])
+                for p in range(len(row)):
+                    g = grow[p]
+                    if self.adamw:
+                        mrow[p] = self.BETA1 * mrow[p] + (1 - self.BETA1) * g
+                        srow[p] = self.BETA2 * srow[p] + (1 - self.BETA2) * g * g
+                        mh = mrow[p] / bc1
+                        sh = srow[p] / bc2
+                        row[p] -= self.lr * (mh / (math.sqrt(sh) + self.EPS)
+                                             + self.WD * row[p])
+                    elif self.momentum > 0.0:
+                        vrow[p] = self.momentum * vrow[p] - self.lr * g
+                        row[p] += vrow[p]
+                    else:
+                        row[p] -= self.lr * g
+            brow, gbrow = mlp.B[l], gB[l]
+            vrow, mrow, srow = self.vB[l], self.mB[l], self.sB[l]
+            for n in range(len(brow)):
+                g = gbrow[n]
+                if self.adamw:
+                    mrow[n] = self.BETA1 * mrow[n] + (1 - self.BETA1) * g
+                    srow[n] = self.BETA2 * srow[n] + (1 - self.BETA2) * g * g
+                    mh = mrow[n] / bc1
+                    sh = srow[n] / bc2
+                    brow[n] -= self.lr * (mh / (math.sqrt(sh) + self.EPS)
+                                          + self.WD * brow[n])
+                elif self.momentum > 0.0:
+                    vrow[n] = self.momentum * vrow[n] - self.lr * g
+                    brow[n] += vrow[n]
+                else:
+                    brow[n] -= self.lr * g
 
 
 def write_nn(path, sizes, mlp, train=None):
@@ -313,6 +412,41 @@ def write_nn(path, sizes, mlp, train=None):
           % (path, len(out), ','.join(map(str, sizes)), tw), file=sys.stderr)
 
 
+def load_nn(path):
+    """Parse a .nn file (v2 core layout, also found in v4/v5) and
+    return (sizes, W, B).  Used by --init to resume training from a
+    previously emitted model (incremental training, phase 7.3)."""
+    data = open(path, 'rb').read()
+    magic, version = struct.unpack_from('<IH', data, 0)
+    if magic != NET_FILE_MAGIC:
+        raise ValueError('bad magic in %s' % path)
+    if version < 2 or version > NET_FILE_VERSION_TRAINED:
+        raise ValueError('unsupported .nn version %d in %s' % (version, path))
+    lc = data[6]
+    if not 2 <= lc <= MAX_LAYERS:
+        raise ValueError('bad layer count %d in %s' % (lc, path))
+    sizes = list(struct.unpack_from('<8H', data, 8)[:lc])
+    tn, tw, tb = struct.unpack_from('<QQQ', data, 38)
+    off = 62 + 8 * lc + 8 * max(0, lc - 1) + 8 * lc
+    off += 4 * tn                       # potentials
+    wflat = struct.unpack_from('<%df' % tw, data, off)
+    bflat = struct.unpack_from('<%df' % tb, data, off + 4 * tw)
+    W, B = [], []
+    k = 0
+    for l in range(1, lc):
+        prev, curr = sizes[l - 1], sizes[l]
+        mat = []
+        for n in range(curr):
+            mat.append(list(wflat[k:k + prev]))
+            k += prev
+        W.append(mat)
+    k = 0
+    for l in range(1, lc):
+        B.append(list(bflat[k:k + sizes[l]]))
+        k += sizes[l]
+    return sizes, W, B
+
+
 def archive_model(db, name, path):
     """Insert the model into the /db `models` table (name, version =
     max+1, payload hex) — versioned deployment per PLAN phase B4."""
@@ -341,6 +475,14 @@ def main():
     ap.add_argument('--epochs', type=int, default=100)
     ap.add_argument('--lr', type=float, default=0.5)
     ap.add_argument('--max-records', type=int, default=100000)
+    ap.add_argument('--curated', type=int, default=None, metavar='ID',
+                    help='train only on the selection of curated_datasets[ID]')
+    ap.add_argument('--init', default=None, metavar='FILE.nn',
+                    help='resume weights from a previous .nn (incremental)')
+    ap.add_argument('--momentum', type=float, default=0.0,
+                    help='SGD momentum coefficient (0 = plain SGD)')
+    ap.add_argument('--adamw', action='store_true',
+                    help='use AdamW (decoupled weight decay) instead of SGD')
     ap.add_argument('--check', action='store_true',
                     help='print the forward pass of the first pair after training')
     ap.add_argument('--archive', action='store_true',
@@ -352,6 +494,17 @@ def main():
     sizes = [int(s) for s in args.topology.split(',')]
     if len(sizes) < 2 or len(sizes) > 8:
         sys.exit('topology must have 2..8 layers')
+    init_src = None
+    if args.init:
+        # --init wins over --topology: the previous model defines the
+        # architecture the incremental pass must keep.
+        isizes, iW, iB = load_nn(args.init)
+        if isizes != sizes:
+            print('# --init architecture %s overrides --topology %s'
+                  % (','.join(map(str, isizes)), args.topology),
+                  file=sys.stderr)
+        sizes = isizes
+        init_src = args.init
     # The output width is a property of the data, not of the topology:
     # when the records carry output vectors of width W, the last layer
     # is resized to W (the --topology last value is only a default).
@@ -364,10 +517,19 @@ def main():
     if not pairs:
         sys.exit('no training pairs found (check /db or --cache)')
     mlp = MLP(sizes)
-    final_loss = mlp.train(pairs, args.epochs, args.lr)
+    if init_src:
+        _, iW, iB = load_nn(init_src)
+        mlp.W, mlp.B = iW, iB
+        print('# resumed weights from %s (incremental training)'
+              % init_src, file=sys.stderr)
+    final_loss = mlp.train(pairs, args.epochs, args.lr,
+                           momentum=args.momentum, adamw=args.adamw)
     write_nn(args.out, sizes, mlp,
              train={'lr': args.lr, 'epochs': args.epochs,
-                    'loss': final_loss})
+                    'loss': final_loss,
+                    'optimizer': 'adamw' if args.adamw else
+                                 ('momentum' if args.momentum > 0 else 'sgd'),
+                    'init': init_src or ''})
     if args.archive:
         archive_model(args.db, args.name, args.out)
     if args.check:
