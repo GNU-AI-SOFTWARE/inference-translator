@@ -6,7 +6,7 @@
 # bumps again.
 set -u
 [ "${GNUAI_VM_TEST:-0}" = "1" ] || { echo "SKIP: not in the Hurd VM"; exit 77; }
-[ -d /db ] && [ -w /db ] || { echo "SKIP: /db not mounted"; exit 77; }
+[ -e /db ] || { echo "SKIP: /db not mounted"; exit 77; }
 command -v psql >/dev/null 2>&1 || { echo "SKIP: no psql"; exit 77; }
 cd "$(dirname "$0")/.."
 TRAINER=scripts/train-from-db.py
