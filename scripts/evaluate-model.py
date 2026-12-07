@@ -148,15 +148,15 @@ def load_prod_model(args, n_in, n_out):
     """The current prod model: max version of --name in the models table."""
     r = subprocess.run(
         ['psql', '-d', args.db, '-tA', '-c',
-         "select version, encode(payload, 'hex') from models "
+         "select version, payload from models "
          "where name = '%s' order by version desc limit 1" % args.name],
         capture_output=True, text=True, timeout=60)
     if r.returncode != 0 or not r.stdout.strip():
         return None, None, None
-    ver, hexpl = r.stdout.strip().split('|')
+    ver, pl = r.stdout.strip().split('|')
     path = '/tmp/eval-prod-%s-%s.nn' % (args.name, ver)
     with open(path, 'wb') as f:
-        f.write(bytes.fromhex(hexpl))
+        f.write(bytes.fromhex(pl[2:] if pl.startswith('\\x') else pl))
     return Net(path), int(ver), path
 
 

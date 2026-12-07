@@ -63,10 +63,11 @@ def model_versions(db, name):
 
 
 def export_model(db, name, version, path):
-    hexpl = psql(db, "select encode(payload, 'hex') from models"
-                     " where name = '%s' and version = %d" % (name, version))
+    # models.payload is TEXT holding the bytea hex form ("\x....")
+    pl = psql(db, "select payload from models"
+                  " where name = '%s' and version = %d" % (name, version))
     with open(path, 'wb') as f:
-        f.write(bytes.fromhex(hexpl))
+        f.write(bytes.fromhex(pl[2:] if pl.startswith('\\x') else pl))
     return path
 
 
@@ -81,17 +82,30 @@ def nn_topology(path):
 
 
 def orc_cmd(orchestrate, payload):
-    with open(orchestrate, 'a', encoding='utf-8') as f:
-        f.write(payload + '\n')
+    # Hurd translator nodes accept O_APPEND writes only; plain open(2)
+    # from Python can be rejected with EISDIR, so use os.open with the
+    # exact flags and fall back to the shell.
+    import os
+    try:
+        fd = os.open(orchestrate, os.O_WRONLY | os.O_APPEND)
+        os.write(fd, (payload + '\n').encode())
+        os.close(fd)
+    except OSError:
+        import base64
+        b64 = base64.b64encode((payload + '\n').encode()).decode()
+        subprocess.run(['sh', '-c',
+                        'echo "$1" | base64 -d >> "$2"',
+                        'sh', b64, orchestrate], check=True)
     time.sleep(2.0)   # the orchestrator answers asynchronously
-    with open(orchestrate, encoding='utf-8', errors='replace') as f:
-        return f.read()
+    r = subprocess.run(['cat', orchestrate], capture_output=True,
+                       text=True, timeout=30)
+    return r.stdout
 
 
 def db_write_incident(db, kind, model_name, version, note):
     # incidents carries no detail column: the note rides in `kind`
     sql = ("insert into incidents (run_id, instance_id, kind)"
-           " values (NULL, 0, '%s:%s:v%s:%s')"
+           " values (NULL, NULL, '%s:%s:v%s:%s')"
            % (kind, model_name, version, note.replace("'", "''")))
     subprocess.run(['psql', '-d', db, '-tA', '-c', sql],
                    capture_output=True, text=True, timeout=60)

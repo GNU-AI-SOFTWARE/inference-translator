@@ -57,7 +57,7 @@ psql -d gnuai -tA -c "select kind from incidents where kind like 'deploy%' order
 say "canary decision + deploy incident journaled"
 
 # 4. watchdog: inject a regression incident, expect auto-rollback < 60 s
-psql -d gnuai -q -c "insert into incidents (run_id, instance_id, kind) values (NULL, 0, 'regression:probe')"
+psql -d gnuai -q -c "insert into incidents (run_id, instance_id, kind) values (NULL, NULL, 'regression:probe')"
 OUT=$(python3 "$PROMOTE" --db gnuai --name e2e-promote --watchdog --since $SINCE 2>/tmp/p75-wd.log)
 echo "$OUT" | grep -q '"action": "rolled-back"' \
     || { fail "watchdog did not roll back: $OUT"; cat /tmp/p75-wd.log; exit 1; }
