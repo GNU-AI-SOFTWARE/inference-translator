@@ -6,7 +6,7 @@
 # not.  test_posix.sh drives the really mounted translator and skips
 # (exit 77) when /inference is absent.  test_cli.sh needs only the
 # built binary.
-TESTS = test_cli.sh test_client.sh test_contract test_fs test_client test_posix.sh test_train.sh test_train_e2e.sh test_security.sh test_dc_cli.sh
+TESTS = test_cli.sh test_client.sh test_contract test_fs test_client test_posix.sh test_train.sh test_train_e2e.sh test_eval.sh test_eval_e2e.sh test_security.sh test_dc_cli.sh
 check_PROGRAMS = test_contract test_fs test_client
 
 test_contract_SOURCES = test_contract.c
