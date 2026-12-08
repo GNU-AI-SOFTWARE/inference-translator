@@ -38,6 +38,11 @@ import struct
 import subprocess
 import sys
 
+
+def q(s):
+    """SQL-quote a string literal."""
+    return str(s).replace("'", "''")
+
 import importlib.util as _ilu
 _spec = _ilu.spec_from_file_location(
     'train_from_db', __file__.rsplit('/', 1)[0] + '/train-from-db.py')
@@ -250,7 +255,7 @@ def main():
             r = subprocess.run(
                 ['psql', '-d', args.db, '-tA', '-c',
                  "select coalesce(max(version), 0) + 1 from models "
-                 "where name = '%s'" % args.name],
+                 "where name = '%s'" % q(args.name)],
                 capture_output=True, text=True, timeout=60)
             args.version = int(r.stdout.strip() or 1)
         ok = record_eval(args, ppl, qa, a4, base_ver)

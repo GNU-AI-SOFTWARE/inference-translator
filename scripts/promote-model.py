@@ -30,6 +30,11 @@ import argparse
 import json
 import subprocess
 import sys
+
+
+def q(s):
+    """SQL-quote a string literal."""
+    return str(s).replace("'", "''")
 import time
 
 WATCHDOG_MAX_S = 60     # acceptance: auto-rollback in under 60 s

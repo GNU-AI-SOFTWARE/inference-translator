@@ -33,6 +33,11 @@ import subprocess
 import sys
 
 
+def q(s):
+    """SQL-quote a string literal."""
+    return str(s).replace("'", "''")
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:

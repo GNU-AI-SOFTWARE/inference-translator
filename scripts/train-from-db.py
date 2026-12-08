@@ -43,6 +43,11 @@ import struct
 import subprocess
 import sys
 
+
+def q(s):
+    """SQL-quote a string literal."""
+    return str(s).replace("'", "''")
+
 RESET_POTENTIAL = -80.0          # neuron.h RESET_POTENTIAL
 NET_FILE_MAGIC = 0x4E455552     # 'N' 'E' 'U' 'R'
 NET_FILE_VERSION = 2
@@ -455,7 +460,7 @@ def archive_model(db, name, path):
     sql = ("insert into models (name, version, payload) values "
            "('%s', (select coalesce(max(version), 0) + 1 from models "
            "where name = '%s'), decode('%s', 'hex'))"
-           % (name, name, payload))
+           % (q(name), q(name), payload))
     r = _sp.run(['psql', '-d', db, '-tA', '-c', sql],
                 capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
