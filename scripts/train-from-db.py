@@ -36,6 +36,23 @@
 # trained mapping on `input`.
 
 import argparse
+#
+# ---------------------------------------------------------------------
+#  NOTE DU DÉVELOPPEUR (style Delannoy)
+# ---------------------------------------------------------------------
+#  Rôle de ce script : entraîner le petit réseau depuis les données de
+#  /db et émettre un fichier .nn v5 chargeable par neuron-translator.
+#
+#  Pièges du format binaire (audit) :
+#    - load_nn n'accepte que les versions DENSES (2, 4, 5) : le v3 est
+#      le format SPARSE (tailles 32 bits + nnz entrées), le parser comme
+#      dense = lecture hors limites ;
+#    - write_nn doit écrire reset_potential à l'offset 24 de la
+#      NetworkTopology C (alignement du float après output_size),
+#      pas 22 : décalage de 2 octets sinon, le modèle rechargé aurait
+#      un potentiel de repos faux.
+# ---------------------------------------------------------------------
+import argparse
 import json
 import math
 import random

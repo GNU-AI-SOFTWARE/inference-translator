@@ -26,6 +26,24 @@
 # signature mismatch, 1 = other error.
 
 import argparse
+#
+# ---------------------------------------------------------------------
+#  NOTE DU DÉVELOPPEUR (style Delannoy)
+# ---------------------------------------------------------------------
+#  Rôle de ce script : ingérer une release publiée en vérifiant AVANT
+#  TOUT le checksum sha256 (sidecar + manifeste index.json) puis la
+#  signature détachée .sig quand elle existe.
+#
+#  Politique de signature (fail-closed, audit) :
+#    - un .sig présent sans RELEASE_PUBKEY utilisable = REJET (rc=4) ;
+#    - une release sans .sig = REJET sauf --allow-unsigned (ou
+#      RELEASE_ALLOW_UNSIGNED=1), réservé aux fixtures de test ;
+#    - le tri des versions est sémantique (0.10.0 > 0.9.0), jamais
+#      lexicographique ;
+#    - repo/version viennent de index.json (contrôlé par l'attaquant si
+#      le répertoire est servi en HTTP) : ils sont échappés SQL (q()).
+# ---------------------------------------------------------------------
+import argparse
 import hashlib
 import json
 import os
