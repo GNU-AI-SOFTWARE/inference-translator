@@ -52,6 +52,7 @@ RESET_POTENTIAL = -80.0          # neuron.h RESET_POTENTIAL
 NET_FILE_MAGIC = 0x4E455552     # 'N' 'E' 'U' 'R'
 NET_FILE_VERSION = 2
 NET_FILE_VERSION_TRAINED = 5    # phase C2: v4 payload + train trailer
+NET_FILE_VERSION_BIO = 4          # v4 dynamics block, dense layout
 NET_TRAIN_MAGIC = 0x35524E54    # 'T' 'R' 'N' '5'
 NET_TRAIN_VERSION = 1
 MAX_LAYERS = 8
@@ -371,10 +372,14 @@ def write_nn(path, sizes, mlp, train=None):
         bo.append(bo[-1] + sizes[i])
     out = bytearray()
     out += struct.pack('<I H', NET_FILE_MAGIC, NET_FILE_VERSION_TRAINED)
+    # C NetworkTopology: layer_count @0, pad @1, layer_sizes[8] @2,
+    # input_size @18, output_size @20, 2 bytes alignment padding,
+    # reset_potential (float) @24, padding[3] @28, struct size 32
     topo = (struct.pack('<B', lc) + b'\x00'
             + struct.pack('<8H', *(sizes + [0] * (8 - lc)))
             + struct.pack('<HH', sizes[0], sizes[-1])
-            + struct.pack('<f', RESET_POTENTIAL) + b'\x00' * 6)
+            + b'\x00\x00'
+            + struct.pack('<f', RESET_POTENTIAL) + b'\x00' * 4)
     assert len(topo) == 32
     out += topo
     out += struct.pack('<QQQ', tn, tw, tb)
@@ -425,8 +430,10 @@ def load_nn(path):
     magic, version = struct.unpack_from('<IH', data, 0)
     if magic != NET_FILE_MAGIC:
         raise ValueError('bad magic in %s' % path)
-    if version < 2 or version > NET_FILE_VERSION_TRAINED:
-        raise ValueError('unsupported .nn version %d in %s' % (version, path))
+    if version not in (NET_FILE_VERSION, NET_FILE_VERSION_BIO,
+                       NET_FILE_VERSION_TRAINED):
+        raise ValueError('unsupported .nn version %d in %s (sparse v3 is '
+                         'not a dense model)' % (version, path))
     lc = data[6]
     if not 2 <= lc <= MAX_LAYERS:
         raise ValueError('bad layer count %d in %s' % (lc, path))

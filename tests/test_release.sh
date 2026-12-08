@@ -36,8 +36,14 @@ ART=$(ls "$PUB"/*.tar.gz 2>/dev/null | head -1)
 grep -q '"name": "rel-repo-' "$PUB/index.json" || { fail "index entry missing"; exit 1; }
 say "published $ART + .sha256 + index.json"
 
-# --- ingest: good artifact ----------------------------------------------
-OUT=$(python3 "$INGEST" --dir "$PUB" --repo "$(basename "$REPO")" --db "$TEST_DB" 2>/tmp/rel-ing.log)
+# --- unsigned release without --allow-unsigned must be rejected --------
+python3 "$INGEST" --dir "$PUB" --repo "$(basename "$REPO")" --db "$TEST_DB" >/dev/null 2>/tmp/rel-uns.log
+rc=$?
+[ $rc -eq 4 ] || { fail "unsigned ingest rc=$rc (want 4)"; cat /tmp/rel-uns.log; exit 1; }
+say "unsigned release rejected without --allow-unsigned (rc=4)"
+
+# --- ingest: good artifact (explicit opt-in for the unsigned fixture) --
+OUT=$(python3 "$INGEST" --dir "$PUB" --repo "$(basename "$REPO")" --db "$TEST_DB" --allow-unsigned 2>/tmp/rel-ing.log)
 rc=$?
 [ $rc -eq 0 ] || { fail "ingest rc=$rc"; cat /tmp/rel-ing.log; exit 1; }
 echo "$OUT" | grep -q '"status": "ok"' || { fail "no ok status: $OUT"; exit 1; }
@@ -46,19 +52,20 @@ N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url
 say "verified + ingested: $OUT"
 
 # --- duplicate ingestion is a no-op --------------------------------------
-python3 "$INGEST" --dir "$PUB" --repo "$(basename "$REPO")" --db "$TEST_DB" >/dev/null 2>&1
+python3 "$INGEST" --dir "$PUB" --repo "$(basename "$REPO")" --db "$TEST_DB" --allow-unsigned >/dev/null 2>&1
 N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://%v0.1.0' and status like 'ok%'")
 [ "$N" = "1" ] || { fail "duplicate ingested twice (N=$N)"; exit 1; }
 say "duplicate ingest -> no second row"
 
 # --- tampered artifact must be rejected ----------------------------------
+N0=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://%v0.1.0' and status like 'error%'")
 printf 'tampered' >> "$ART"
-python3 "$INGEST" --dir "$PUB" --repo "$(basename "$REPO")" --db "$TEST_DB" >/dev/null 2>/tmp/rel-bad.log
+python3 "$INGEST" --dir "$PUB" --repo "$(basename "$REPO")" --db "$TEST_DB" --allow-unsigned >/dev/null 2>/tmp/rel-bad.log
 rc=$?
 [ $rc -eq 4 ] || { fail "tampered ingest rc=$rc (want 4)"; cat /tmp/rel-bad.log; exit 1; }
 grep -q 'REJECTED' /tmp/rel-bad.log || { fail "no REJECTED log"; cat /tmp/rel-bad.log; exit 1; }
 N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://%v0.1.0' and status like 'error%'")
-[ "$N" = "1" ] || { fail "error not recorded (N=$N)"; exit 1; }
+[ "$N" = "$((N0 + 1))" ] || { fail "error not recorded (N=$N, was $N0)"; exit 1; }
 say "tampered artifact rejected (rc=4) + error recorded"
 
 # --- signature path (if openssl + key available) -------------------------
@@ -85,7 +92,13 @@ if command -v openssl >/dev/null 2>&1; then
             --repo "$(basename "$REPO")" --version 0.2.0 --db "$TEST_DB" \
             >/dev/null 2>&1
         [ $? -eq 4 ] || { fail "bad sig not rejected"; exit 1; }
-        say "signature verified (ok) and bad signature rejected (rc=4)"
+        # .sig present but no RELEASE_PUBKEY -> fail-closed, rc=4
+        env -u RELEASE_PUBKEY python3 "$INGEST" --dir "$PUB" \
+            --repo "$(basename "$REPO")" --version 0.2.0 --db "$TEST_DB" \
+            >/dev/null 2>&1
+        [ $? -eq 4 ] || { fail "sig without pubkey not rejected (fail-open)"; exit 1; }
+        say "signature verified (ok), bad signature rejected (rc=4),"
+        say "sig-without-pubkey rejected fail-closed (rc=4)"
         rm -f "$KEY" "$KEY.pub"
     fi
 fi

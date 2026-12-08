@@ -6,7 +6,8 @@
 # rejected (exit 4).
 set -u
 cd "$(dirname "$0")"
-. ./e2e-local.sh          # host local PG (VM mode also works)
+. ./e2e-local.sh
+export RELEASE_ALLOW_UNSIGNED=1   # unsigned local test fixtures          # host local PG (VM mode also works)
 cd "$E2E_ROOT"
 DEPLOY=$E2E_ROOT/../GNU-AI-SOFTWARE/scripts/deploy-canary.sh
 PUBLISH=$E2E_ROOT/../GNU-AI-SOFTWARE/scripts/publish-release.sh

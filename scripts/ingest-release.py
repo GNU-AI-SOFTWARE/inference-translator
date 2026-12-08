@@ -53,12 +53,27 @@ def psql(db, sql):
 
 
 def record(db, repo, version, status, note=''):
-    url = 'release://%s/v%s' % (repo, version)
+    # repo/version come from index.json (attacker-controlled when the
+    # publish dir is served over HTTP): SQL-quote them like any string
+    url = 'release://%s/v%s' % (q(repo), q(version))
+    st = status + (':' + q(note) if note else '')
     sql = ("insert into ingest_jobs (source_url, status, records_added)"
            " values ('%s', '%s', %d)"
-           % (url, status + (':' + note.replace("'", "''") if note else ''),
-              1 if status == 'ok' else 0))
+           % (url, st, 1 if status == 'ok' else 0))
     return psql(db, sql)
+
+
+def ver_key(v):
+    """Semantic sort key: numeric per component, not lexicographic
+    ('0.10.0' must sort after '0.9.0')."""
+    parts = []
+    for comp in str(v).split('.'):
+        digits = ''
+        while comp[:1].isdigit():
+            digits += comp[0]
+            comp = comp[1:]
+        parts.append((int(digits) if digits else 0, comp))
+    return parts
 
 
 def main():
@@ -68,7 +83,12 @@ def main():
     ap.add_argument('--repo', required=True, help='repository name')
     ap.add_argument('--version', default=None, help='release version (default: latest in index)')
     ap.add_argument('--db', default='gnuai', help='PostgreSQL db behind /db')
+    ap.add_argument('--allow-unsigned', action='store_true',
+                    help='accept a release without a .sig (INSECURE: only for'
+                         ' local test fixtures; also RELEASE_ALLOW_UNSIGNED=1)')
     args = ap.parse_args()
+    if os.environ.get('RELEASE_ALLOW_UNSIGNED') == '1':
+        args.allow_unsigned = True
 
     idx_path = os.path.join(args.dir, 'index.json')
     try:
@@ -83,7 +103,7 @@ def main():
         if not entries:
             sys.exit('ingest: version %s not found for %s'
                      % (args.version, args.repo))
-    rel = sorted(entries, key=lambda r: r['version'])[-1]
+    rel = sorted(entries, key=lambda r: ver_key(r['version']))[-1]
     art = os.path.join(args.dir, rel['artifact'])
     side = art + '.sha256'
     sig = art + '.sig'
@@ -101,28 +121,38 @@ def main():
               % (args.repo, rel['version']), file=sys.stderr)
         sys.exit(4)
 
-    # 2. signature, when published and a pubkey is available
+    # 2. signature: a published .sig MUST be verified — a missing or
+    # unusable RELEASE_PUBKEY is a hard failure (fail-closed), and an
+    # unsigned release is refused unless --allow-unsigned is given
     pubkey = os.environ.get('RELEASE_PUBKEY', '')
     if os.path.exists(sig):
-        if pubkey and os.path.exists(pubkey):
-            r = subprocess.run(['openssl', 'dgst', '-sha256',
-                                '-verify', pubkey, '-signature', sig, art],
-                               capture_output=True, text=True, timeout=60)
-            if r.returncode != 0:
-                record(args.db, args.repo, rel['version'], 'error',
-                       'bad signature')
-                print('# ingest REJECTED: bad signature for %s v%s'
-                      % (args.repo, rel['version']), file=sys.stderr)
-                sys.exit(4)
-        else:
-            print('# ingest: .sig present but no RELEASE_PUBKEY, '
-                  'signature not verified (checksum verified)',
+        if not (pubkey and os.path.exists(pubkey)):
+            record(args.db, args.repo, rel['version'], 'error',
+                   'signature present but RELEASE_PUBKEY unusable')
+            print('# ingest REJECTED: .sig present but RELEASE_PUBKEY missing/'
+                  'unreadable for %s v%s' % (args.repo, rel['version']),
                   file=sys.stderr)
+            sys.exit(4)
+        r = subprocess.run(['openssl', 'dgst', '-sha256',
+                            '-verify', pubkey, '-signature', sig, art],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            record(args.db, args.repo, rel['version'], 'error',
+                   'bad signature')
+            print('# ingest REJECTED: bad signature for %s v%s'
+                  % (args.repo, rel['version']), file=sys.stderr)
+            sys.exit(4)
+    elif not args.allow_unsigned:
+        record(args.db, args.repo, rel['version'], 'error',
+               'unsigned release (--allow-unsigned not given)')
+        print('# ingest REJECTED: no .sig for %s v%s and --allow-unsigned '
+              'not given' % (args.repo, rel['version']), file=sys.stderr)
+        sys.exit(4)
 
     # 3. duplicate check, then record
     r = psql(args.db, "select count(*) from ingest_jobs where source_url"
                       " = 'release://%s/v%s' and status like 'ok%%'"
-             % (args.repo, rel['version']))
+             % (q(args.repo), q(rel['version'])))
     if r.returncode == 0 and r.stdout.strip() not in ('', '0'):
         print('# ingest: %s v%s already ingested (duplicate)'
               % (args.repo, rel['version']), file=sys.stderr)

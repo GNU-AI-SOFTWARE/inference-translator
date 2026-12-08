@@ -6,6 +6,7 @@
 set -u
 cd "$(dirname "$0")"
 . ./e2e-local.sh
+export RELEASE_ALLOW_UNSIGNED=1   # unsigned local test fixtures
 cd "$E2E_ROOT"
 PROMOTE=$E2E_ROOT/../GNU-AI-SOFTWARE/scripts/promote-fleet.sh
 ROLLBACK=$E2E_ROOT/../GNU-AI-SOFTWARE/scripts/rollback-fleet.sh
