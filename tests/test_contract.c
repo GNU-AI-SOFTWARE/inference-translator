@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * SPDX-FileCopyrightText: 2026 Claire Ivanenka <claire@gnu-ai.org> */
+ * SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org> */
 
 /*
  * test_contract.c -- Contract tests of the phase 0 core (SPEC.md).

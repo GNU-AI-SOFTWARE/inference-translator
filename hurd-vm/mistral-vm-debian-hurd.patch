@@ -68,7 +68,7 @@ index 0000000..2555038
 @@ -0,0 +1,70 @@
 +#!/bin/sh
 +# SPDX-License-Identifier: GPL-3.0-or-later
-+# SPDX-FileCopyrightText: 2026 Claire Ivanenka <claire@gnu-ai.org>
++# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
 +#
 +# Build and test GNU-AI-SOFTWARE/inference-translator on real
 +# GNU/Hurd, then mount the /inference translator and exercise it
@@ -144,7 +144,7 @@ index 0000000..d13d0f3
 @@ -0,0 +1,70 @@
 +#!/bin/sh
 +# SPDX-License-Identifier: GPL-3.0-or-later
-+# SPDX-FileCopyrightText: 2026 Claire Ivanenka <claire@gnu-ai.org>
++# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
 +#
 +# Repair the guest network on the preinstalled image.
 +#
@@ -304,7 +304,7 @@ index 0000000..982619d
 @@ -0,0 +1,65 @@
 +#!/bin/sh
 +# SPDX-License-Identifier: GPL-3.0-or-later
-+# SPDX-FileCopyrightText: 2026 Claire Ivanenka <claire@gnu-ai.org>
++# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
 +#
 +# Inject a file into /root/ of the prepared CI image without booting
 +# the VM: extract the root partition with dd, write the file with

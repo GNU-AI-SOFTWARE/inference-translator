@@ -1,6 +1,6 @@
 <!--
 SPDX-License-Identifier: GPL-3.0-or-later
-Copyright (C) 2026 Claire Ivanenka <claire@gnu-ai.org>
+Copyright (C) 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
 
 This file is part of the Inference Translator and is free software:
 you can redistribute it and/or modify it under the terms of the GNU
@@ -233,7 +233,7 @@ sh tests/test_cli.sh src/inference-translator
 - C23 (`-std=c23`), POSIX.1-2008, style GNU (espace avant les
   parenthèses), `-Wall -Wextra`.
 - En-tête SPDX `GPL-3.0-or-later` +
-  `SPDX-FileCopyrightText: 2026 Claire Ivanenka <claire@gnu-ai.org>`
+  `SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>`
   sur chaque fichier.
 - Commentaires **en anglais** dans le code, documentation **en
   français**.

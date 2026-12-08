@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Claire Ivanenka <claire@gnu-ai.org>
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
 
 # The contract and engine tests link the pure core only -- no ncurses,
 # no Hurd libraries, no TTY: they run on any POSIX system, Hurd or
