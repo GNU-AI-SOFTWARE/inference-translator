@@ -16,6 +16,10 @@ par un bump de `version`.
 
 ## [0.2.0] — 2026-12-08
 
+### Fixed
+- ingest-release.py : fail-closed sur les signatures (.sig sans RELEASE_PUBKEY = rejet rc=4 ; release non signée refusée sans --allow-unsigned) ; tri sémver des versions ; échappement SQL de repo/version
+- train-from-db.py : load_nn rejette le v3 sparse ; write_nn écrit reset_potential à l'offset C 24 (les .nn v5 émis rechargent correctement)
+
 ## [0.1.1] — 2026-11-22
 
 ## [Unreleased]
