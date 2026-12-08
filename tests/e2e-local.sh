@@ -11,10 +11,21 @@
 # Exports: DB_CMD (function db_cmd), TEST_DB (psql db name),
 #          ORCHESTRATE (node path or stub file), VM_MODE=1|0.
 
-E2E_ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DBT_REPL=${DBT_REPL:-$E2E_ROOT/../data-base-translator/src/db-translator-repl}
+# callers cd into the tests dir before sourcing this file
+E2E_ROOT=$(cd "$PWD/.." && pwd)
+# locate the db-translator stream binary: walk up from the tests dir
+DBT_REPL=${DBT_REPL:-}
+if [ -z "$DBT_REPL" ]; then
+    d=$E2E_ROOT
+    while [ "$d" != "/" ]; do
+        for b in db-translator-repl db-translator; do
+            [ -x "$d/data-base-translator/src/$b" ] && DBT_REPL="$d/data-base-translator/src/$b"
+        done
+        [ -n "$DBT_REPL" ] && break
+        d=$(dirname "$d")
+    done
+fi
 # on Linux the stream binary is db-translator (the -repl name is Hurd-only)
-[ -x "$DBT_REPL" ] || DBT_REPL=$E2E_ROOT/../data-base-translator/src/db-translator
 
 if [ "${GNUAI_VM_TEST:-0}" = "1" ] && [ -e /db ]; then
     VM_MODE=1
@@ -63,6 +74,11 @@ sleep 1
 export PGHOST=$E2E_WORK PGPORT=$E2E_PORT PGUSER=gnuai
 createdb -d postgres -h "$E2E_WORK" -p $E2E_PORT -U gnuai gnuai 2>/dev/null || createdb gnuai
 psql -d gnuai -q -c 'select 1' >/dev/null 2>&1 || { echo "SKIP: cluster not up"; exit 77; }
+# apply the frozen /db schema (on the VM the db-translator does it at mount)
+if [ -n "$DBT_REPL" ] && [ -x "$DBT_REPL" ]; then
+    SCHEMA=$(dirname "$DBT_REPL")/../schema.sql
+    [ -f "$SCHEMA" ] && psql -d gnuai -q -f "$SCHEMA" >/dev/null 2>&1
+fi
 
 # orchestrate stub: a plain append-only file; the canary transport
 # cannot be exercised on the host (no Hurd translators), the tests
