@@ -14,6 +14,7 @@ MERGE=$SCRIPTS/merge-proposal.sh
 [ -f "$PROPOSE" ] && [ -f "$REVIEW" ] && [ -f "$MERGE" ] || { echo "SKIP: scripts absent"; exit 77; }
 command -v git >/dev/null 2>&1 || { echo "SKIP: no git"; exit 77; }
 
+TREP="test-target-$$"
 FAIL=0
 say() { echo "  $*"; }
 fail() { say "FAIL: $*"; FAIL=1; }
@@ -29,14 +30,18 @@ git -C "$TARGET" init -q
 git -C "$TARGET" add -A
 git -C "$TARGET" -c user.email=t@t -c user.name=t commit -qm init
 
-# incidents: 3 crash + 1 timeout (timeout below threshold 2)
+# incidents: 3 crash + 1 timeout (timeout below threshold 2).
+# --since scopes to this run so older incidents (real /db on the VM)
+# do not pollute the counts.
+SINCE_T=$(date +%s)
+sleep 1
 psql -d "$TEST_DB" -q -c "insert into incidents (run_id, instance_id, kind) values (NULL, NULL, 'crash:a'), (NULL, NULL, 'crash:b'), (NULL, NULL, 'crash:c'), (NULL, NULL, 'timeout:x')"
 
 # 1. agent opens one proposal for crash (3 >= 2), none for timeout
-OUT=$(python3 "$PROPOSE" --db "$TEST_DB" --repo test-target \
-      --min-incidents 2 --proposals-dir "$PROPDIR" 2>/tmp/prop.log)
+OUT=$(python3 "$PROPOSE" --db "$TEST_DB" --repo "$TREP" \
+      --min-incidents 2 --since "$SINCE_T" --proposals-dir "$PROPDIR" 2>/tmp/prop.log)
 echo "$OUT" | grep -q '"opened": 1' || { fail "opened: $OUT"; cat /tmp/prop.log; exit 1; }
-PID=$(psql -d "$TEST_DB" -tA -c "select id from fix_proposals where incident_kind='crash' and repo='test-target'")
+PID=$(psql -d "$TEST_DB" -tA -c "select id from fix_proposals where incident_kind='crash' and repo='$TREP'")
 [ -n "$PID" ] || { fail "no proposal row"; exit 1; }
 ST=$(psql -d "$TEST_DB" -tA -c "select status from fix_proposals where id=$PID")
 [ "$ST" = "proposed" ] || { fail "status=$ST"; exit 1; }
@@ -45,8 +50,8 @@ PATCH=$(psql -d "$TEST_DB" -tA -c "select patch_path from fix_proposals where id
 say "proposal $PID opened (crash x3), status=proposed"
 
 # 2. re-run does not duplicate
-python3 "$PROPOSE" --db "$TEST_DB" --repo test-target --min-incidents 2 \
-    --proposals-dir "$PROPDIR" 2>/dev/null | grep -q '"opened": 0' \
+python3 "$PROPOSE" --db "$TEST_DB" --repo "$TREP" --min-incidents 2 \
+    --since "$SINCE_T" --proposals-dir "$PROPDIR" 2>/dev/null | grep -q '"opened": 0' \
     || { fail "duplicate proposal opened"; exit 1; }
 say "no duplicate proposal"
 
@@ -65,9 +70,9 @@ say "rejected proposal cannot merge (rc=4)"
 
 # 5. new proposal, approved by human, but patch makes tests red -> refused
 psql -d "$TEST_DB" -q -c "insert into incidents (run_id, instance_id, kind) values (NULL, NULL, 'timeout:y'), (NULL, NULL, 'timeout:z')"
-python3 "$PROPOSE" --db "$TEST_DB" --repo test-target --min-incidents 2 \
-    --proposals-dir "$PROPDIR" 2>/dev/null | grep -qE '"opened": [1-9]' || { fail "timeout proposal not opened"; exit 1; }
-PID2=$(psql -d "$TEST_DB" -tA -c "select id from fix_proposals where incident_kind='timeout' and repo='test-target'")
+python3 "$PROPOSE" --db "$TEST_DB" --repo "$TREP" --min-incidents 2 \
+    --since "$SINCE_T" --proposals-dir "$PROPDIR" 2>/dev/null | grep -qE '"opened": [1-9]' || { fail "timeout proposal not opened"; exit 1; }
+PID2=$(psql -d "$TEST_DB" -tA -c "select id from fix_proposals where incident_kind='timeout' and repo='$TREP'")
 # make the patch real but breaking: replace the Makefile check with a failure
 printf -- '--- a/Makefile\n+++ b/Makefile\n@@ -1,2 +1,2 @@\n-check:\n-\t@echo "checks ok"\n+check:\n+\t@exit 1\n' > "$PROPDIR/$PID2.patch"
 psql -d "$TEST_DB" -q -c "update fix_proposals set patch_path='$PROPDIR/$PID2.patch' where id=$PID2"
