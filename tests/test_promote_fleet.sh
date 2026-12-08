@@ -53,9 +53,9 @@ for n in "$N1" "$N2" "$N3"; do
     [ "$(cat "$n/VERSION")" = "0.2.0" ] || { fail "$n not at 0.2.0"; exit 1; }
     [ "$(cat "$n/.previous-version" 2>/dev/null)" = "0.1.0" ] || { fail "$n previous not saved"; exit 1; }
 done
-N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://%v0.2.0' and status like 'fleet:%:ok'")
+N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://$RN/v0.2.0' and status like 'fleet:%:ok'")
 [ "$N" = "3" ] || { fail "fleet step rows=$N (want 3)"; exit 1; }
-N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://%v0.2.0' and status like 'fleet-promoted:%'")
+N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://$RN/v0.2.0' and status like 'fleet-promoted:%'")
 [ "$N" = "1" ] || { fail "fleet-promoted row=$N"; exit 1; }
 say "3/3 nodes at v0.2.0, 3 step rows + fleet-promoted: $OUT"
 
@@ -73,7 +73,7 @@ sh "$PROMOTE" --repo "$RN" --version 0.3.0 --dir "$PUB" \
 rc=$?
 [ $rc -eq 4 ] || { fail "failing rollout rc=$rc (want 4)"; cat /tmp/fleet2.log; exit 1; }
 [ "$(cat "$N5/VERSION")" = "0.2.0" ] || { fail "N5 was touched despite failure"; exit 1; }
-N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://%v0.3.0' and status like 'fleet:%'")
+N=$(psql -d "$TEST_DB" -tA -c "select count(*) from ingest_jobs where source_url like 'release://$RN/v0.3.0' and status like 'fleet:%'")
 [ "$N" = "1" ] || { fail "only the failed node should be traced (N=$N)"; exit 1; }
 say "failing node stops the rollout (rc=4), later nodes untouched"
 rm -rf "$N4" "$N5"
