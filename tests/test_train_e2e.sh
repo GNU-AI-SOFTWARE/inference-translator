@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_train_e2e.sh — phase 7.3 acceptance (E2E, Hurd VM): curate the
 # real /db, train only on curated_datasets.selection (--curated),

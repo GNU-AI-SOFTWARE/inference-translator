@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_release.sh — phase 8.1: publish a release artifact (git tag ->
 # tar.gz + .sha256 [+ .sig]) and ingest it with verification.  A

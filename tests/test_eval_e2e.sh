@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_eval_e2e.sh — phase 7.4 acceptance (E2E, Hurd VM): train a
 # candidate on the curated /db selection, archive it, then evaluate it

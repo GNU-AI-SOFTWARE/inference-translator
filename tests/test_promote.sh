@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_promote.sh — phase 7.5 decision logic on a disposable PostgreSQL
 # cluster: latest eval_runs verdict + model versions -> promote/hold

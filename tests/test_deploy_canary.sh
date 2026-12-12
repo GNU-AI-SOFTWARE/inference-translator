@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_deploy_canary.sh — phase 8.2: deploy a verified release on one
 # node, run the node checks (make check + fuzz + security) in the

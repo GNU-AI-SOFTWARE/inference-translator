@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_eval.sh — phase 7.4: automatic evaluation of a candidate model.
 # A trained candidate must beat a random-init model on held-out

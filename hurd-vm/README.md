@@ -1,3 +1,8 @@
+<!--
+SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+-->
+
 # Test sur VM GNU/Hurd (QEMU)
 
 Scripts pour tester `inference-translator` sur un vrai GNU/Hurd via

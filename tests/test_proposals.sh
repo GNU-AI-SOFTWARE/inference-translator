@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_proposals.sh — phase 8.5: the agent opens fix proposals from
 # /db incidents; merging is refused without human approval, and even

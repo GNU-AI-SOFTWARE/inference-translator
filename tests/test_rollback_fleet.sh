@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_rollback_fleet.sh — phase 8.4: after a fleet promotion, an
 # incident in /db must trigger a full fleet rollback to the previous

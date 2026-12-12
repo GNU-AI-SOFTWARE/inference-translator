@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+
 #!/bin/sh
 # test_promote_fleet.sh — phase 8.3: progressive fleet promotion.  A
 # canary-ok release is rolled out node by node, each step traced in
