@@ -158,13 +158,12 @@ def setup_postgres(dry_run):
 def repl(mount_point):
     """Minimal fallback client over the /inference nodes.
 
-    Uses the /submit path (not /reply): the prompt is written to the
-    prompt node — exactly what the interactive /submit command does —
-    then status is polled so the answer shown is what the translator
-    actually rendered through the task pipeline, which is the efficient
-    LLM path (one write, one status read)."""
-    print("inference REPL (fallback, /submit semantics): type a prompt, "
-          "/quit to exit")
+    Supports /submit (write prompt, poll status) and /reply <question>
+    (probe /llm1..N, send input vector, read neuron output).
+    """
+    print("inference REPL (fallback): type a prompt, /reply QUESTION, "
+          "/sigmoid, /quit to exit")
+    turn = 0
     while True:
         try:
             line = input("> ")
@@ -175,10 +174,56 @@ def repl(mount_point):
             break
         if not line.strip():
             continue
-        # /submit: one write to the prompt node
+        if line.strip() == "/sigmoid":
+            # Probe /llm1..16
+            found = 0
+            for i in range(1, 17):
+                node = f"/llm{i}"
+                try:
+                    with open(node) as f:
+                        out = f.read()
+                    if "Output:" in out:
+                        print(f"  /llm{i}: " + " ".join(
+                            l.strip() for l in out.splitlines()
+                            if l.strip().startswith("[")))
+                        found += 1
+                except OSError:
+                    pass
+            if not found:
+                print("  aucun neurone monté (/llm1..N illisibles)")
+            continue
+        if line.strip().startswith("/reply"):
+            query = line.strip()[6:].strip()
+            if not query:
+                print("  usage: /reply <question>")
+                continue
+            # Probe /llm1..16, send input vector, read output
+            vec = text_to_vector(query, 10)
+            incmd = "input " + ",".join(f"{v:.6f}" for v in vec) + "\n"
+            llm = None
+            for i in range(1, 17):
+                node = f"/llm{i}"
+                if os.path.exists(node):
+                    try:
+                        with open(node, "r+") as f:
+                            f.write(incmd)
+                            f.flush()
+                            f.seek(0)
+                            out = f.read()
+                        if "Output:" in out:
+                            llm = node
+                            vals = [l.strip() for l in out.splitlines()
+                                    if l.strip().startswith("[")]
+                            print(f"  neurone {node}: " + " ".join(vals))
+                            break
+                    except OSError:
+                        pass
+            if llm is None:
+                print("  aucun neurone disponible")
+            continue
+        # Default: /submit semantics — write to /inference/prompt
         with open(os.path.join(mount_point, "prompt"), "w") as f:
             f.write(line + "\n")
-        # then poll the status node until the translator settles
         for _ in range(50):
             with open(os.path.join(mount_point, "status")) as f:
                 st = f.read().strip()
@@ -192,6 +237,15 @@ def repl(mount_point):
                     print(f.read())
             except OSError as e:
                 print(f"({node}: {e})")
+
+
+def text_to_vector(text, size):
+    """Byte histogram of text — same as inf_text_to_vector in neuron.c."""
+    vec = [0.0] * size
+    for ch in text.encode("utf-8", errors="replace"):
+        vec[ch % size] += 1.0
+    total = sum(vec) or 1.0
+    return [v / total for v in vec]
 
 
 def main():
