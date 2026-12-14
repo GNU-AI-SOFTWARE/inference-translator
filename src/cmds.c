@@ -203,6 +203,8 @@ find_httpfs (void)
         return "/usr/local/bin/httpfs";
     if (access ("/root/httpfs-translator/src/httpfs", X_OK) == 0)
         return "/root/httpfs-translator/src/httpfs";
+    if (access ("/root/GNU-AI/httpfs-translator/src/httpfs", X_OK) == 0)
+        return "/root/GNU-AI/httpfs-translator/src/httpfs";
     if (access ("/root/src/httpfs-translator/src/httpfs", X_OK) == 0)
         return "/root/src/httpfs-translator/src/httpfs";
     (void) buf;
