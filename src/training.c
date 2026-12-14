@@ -507,6 +507,21 @@ inf_training_answer (const char *ndjson, const char *query,
                                     sizeof content) != 0)
                 inf_json_str_field (line, "output", content,
                                     sizeof content);
+            /* Prefer the gpt: answer part over the human: question */
+            {
+                const char *gpt = strstr (content, "\ngpt:");
+                if (gpt == NULL)
+                    gpt = strstr (content, "gpt:");
+                if (gpt != NULL)
+                  {
+                    gpt += (gpt[0] == '\n') ? 5 : 4;
+                    size_t gl = strlen (gpt);
+                    if (gl < sizeof content)
+                      {
+                        memmove (content, gpt, gl + 1);
+                      }
+                  }
+            }
             if (content[0] != '\0'
                 && training_score_idf (content, words, nw, df, nrec) > 0)
               {
