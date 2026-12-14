@@ -417,7 +417,8 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
               "i=0; while [ $i -lt 6 ]; do "
               "settrans -g -f " FETCH_MOUNT " 2>/dev/null; "
               "sleep 1; "
-              "mkdir -p " FETCH_MOUNT "; "
+              "rm -rf " FETCH_MOUNT " 2>/dev/null; "
+              "touch " FETCH_MOUNT "; "
               "if settrans -a " FETCH_MOUNT " %s %s 2>/dev/null; then exit 0; fi; "
               "i=$((i+1)); done; exit 1", b, q);
     printf ("→ mount %s %s sur " FETCH_MOUNT "\n", b, url);
