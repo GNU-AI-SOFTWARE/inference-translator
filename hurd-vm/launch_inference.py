@@ -62,10 +62,18 @@ def run(cmd, cwd=None, check=True):
 
 def build_tree(src_root, name, binary_rel, dry_run):
     """Return the absolute path of the tree's binary, building the
-    tree first when the binary is missing."""
+    tree first when the binary is missing or not executable (e.g. a
+    stale host-built binary synced into the guest)."""
     tree = os.path.join(src_root, name)
     binary = os.path.join(tree, binary_rel)
-    if dry_run or os.path.exists(binary):
+    def usable():
+        if not os.path.exists(binary):
+            return False
+        if os.access(binary, os.X_OK):
+            r = subprocess.run([binary, "--version"], capture_output=True)
+            return r.returncode == 0 or b"cannot execute" not in r.stderr
+        return False
+    if dry_run or usable():
         return binary
     if not os.path.isdir(tree):
         sys.exit(f"missing checkout: {tree} (clone it or inject a tarball)")
