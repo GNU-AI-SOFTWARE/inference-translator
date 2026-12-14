@@ -156,27 +156,23 @@ def setup_postgres(dry_run):
 
 
 def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai password=gnuai", top=3):
-    """Search training_data in PostgreSQL for the best matching records
-    (IDF-like scoring on word overlap) and return the answer text.
-    Same idea as inf_training_answer() in the C client."""
+    """Search training_data in PostgreSQL for the best matching records.
+    Scoring: word overlap (IDF-like) + boost for code content (def, ```,
+    import, class) when the query mentions code/python/fonction.  Returns
+    the gpt: answer part of the best record."""
     import subprocess as sp
+    qlower = query.lower()
     qwords = set(w.lower().strip(".,;:!?()[]{}'\"") for w in query.split() if len(w) > 2)
     if not qwords:
         return None
-    sql = ("SELECT source_url, content FROM training_data "
-           "WHERE content ILIKE '%' || $1 || '%' "
-           "ORDER BY id DESC LIMIT 50")
-    # Fetch recent records: one row per record, url and content separated
-    # by a tab (content tabs were escaped on insert as \t literal).
+    wants_code = any(k in qlower for k in ("code", "python", "fonction", "function", "script", "programme", "def ", "class "))
     r = sp.run(["psql", conninfo, "-tA", "-F", "\t", "-c",
-                "SELECT source_url, left(content, 2000) FROM training_data "
-                "ORDER BY id DESC LIMIT 200"],
+                "SELECT source_url, left(content, 4000) FROM training_data "
+                "ORDER BY id DESC LIMIT 300"],
                capture_output=True, text=True)
     if r.returncode != 0:
         return None
-    # psql -tA prints each row on its own line, but content may contain
-    # real newlines → rejoin: lines starting with "hf://" or "http" start
-    # a new record, continuation lines belong to the previous content.
+    # Rejoin multi-line records: a line starting with a URL begins a new record
     records = []
     for line in r.stdout.splitlines():
         if line.startswith(("hf://", "http://", "https://")) and "\t" in line:
@@ -186,25 +182,37 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
             records[-1][1] += "\n" + line
     best = []
     for url, content in records:
+        clower = content.lower()
         cwords = set(w.lower().strip(".,;:!?()[]{}'\"") for w in content.split())
         score = len(qwords & cwords)
-        if score > 0:
-            best.append((score, url, content))
+        if score == 0:
+            continue
+        # Boost code records when the query asks for code
+        if wants_code and any(k in clower for k in ("def ", "```", "import ", "class ", "return ")):
+            score += 5
+        # Prefer records that have a gpt: answer
+        if "\ngpt:" in clower:
+            score += 2
+        best.append((score, url, content))
     if not best:
         return None
     best.sort(key=lambda x: -x[0])
-    # Extract the answer part: after "gpt:" if present, else after ---
+    # Extract the answer: after the LAST "gpt:" marker
     _, url, content = best[0]
     low = content.lower()
-    if "\ngpt:" in low:
-        ans = content[low.index("\ngpt:") + 5:].strip()
+    idx = low.rfind("\ngpt:")
+    if idx >= 0:
+        ans = content[idx + 5:].strip()
     elif "gpt:" in low:
         ans = content[low.index("gpt:") + 4:].strip()
     elif "\n---\n" in content:
         ans = content.split("\n---\n", 1)[1].strip()
     else:
         ans = content.strip()
-    return {"answer": ans[:500], "source": url, "score": best[0][0],
+    # Clean up: if the answer still starts with "human:", take the part after it
+    if ans.lower().startswith("human:"):
+        ans = ans[6:].strip()
+    return {"answer": ans[:800], "source": url, "score": best[0][0],
             "matches": len(best)}
 
 
