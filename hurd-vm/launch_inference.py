@@ -155,6 +155,26 @@ def setup_postgres(dry_run):
     return ok
 
 
+def reindent_code(src):
+    """Normalize code indentation: +4 after ':', dedent on return/break/etc."""
+    out = []
+    indent = 0
+    for line in src.split("\n"):
+        stripped = line.lstrip(" \t")
+        if stripped.startswith(("return", "break", "continue", "pass", "raise")):
+            kw = stripped.split()[0]
+            if len(stripped) == len(kw) or stripped[len(kw)] in " \t":
+                indent = max(0, indent - 1)
+        out.append("    " * indent + stripped)
+        if stripped.endswith(":"):
+            indent += 1
+    return "\n".join(out)
+
+
+def looks_like_code(text):
+    return any(k in text for k in ("def ", "import ", "class ", "```"))
+
+
 def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai password=gnuai", top=3):
     """Search training_data in PostgreSQL for the best matching records.
     Scoring: word overlap (IDF-like) + boost for code content (def, ```,
@@ -212,6 +232,8 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
     # Clean up: if the answer still starts with "human:", take the part after it
     if ans.lower().startswith("human:"):
         ans = ans[6:].strip()
+    if looks_like_code(ans):
+        ans = reindent_code(ans)
     return {"answer": ans[:800], "source": url, "score": best[0][0],
             "matches": len(best)}
 

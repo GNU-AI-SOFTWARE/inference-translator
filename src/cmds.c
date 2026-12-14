@@ -1057,6 +1057,50 @@ cmd_read_code (const char *arg)
         printf ("\n");
 }
 
+/* reindent_code — normalize indentation of a code block so it is
+   human-readable: lines after a ':' get +4 spaces, lines starting with
+   dedent keywords (return, break, continue, pass, raise) close the
+   current block.  Best-effort, in-place into OUT. */
+static void
+reindent_code (const char *src, char *out, size_t outsz)
+{
+    if (outsz == 0) return;
+    size_t o = 0;
+    int indent = 0;
+    const char *p = src;
+    while (*p != '\0' && o + 8 < outsz)
+      {
+        /* collect one line */
+        const char *eol = strchr (p, '\n');
+        size_t llen = eol != NULL ? (size_t) (eol - p) : strlen (p);
+        /* skip leading whitespace of source line */
+        while (llen > 0 && (*p == ' ' || *p == '\t')) { p++; llen--; }
+        /* dedent keywords close a block before printing */
+        if (llen >= 6 && (strncmp (p, "return", 6) == 0
+                           || strncmp (p, "break", 5) == 0
+                           || strncmp (p, "continue", 8) == 0
+                           || strncmp (p, "pass", 4) == 0
+                           || strncmp (p, "raise", 5) == 0)
+            && (llen == 6 || p[6] == ' ' || p[6] == '\t'))
+          {
+            if (indent > 0) indent--;
+          }
+        /* print indent */
+        for (int i = 0; i < indent * 4 && o + 1 < outsz; i++)
+            out[o++] = ' ';
+        /* print line content */
+        if (llen > outsz - o - 2) llen = outsz - o - 2;
+        memcpy (out + o, p, llen);
+        o += llen;
+        out[o++] = '\n';
+        /* a line ending with ':' opens a new block */
+        if (llen > 0 && p[llen - 1] == ':')
+            indent++;
+        p = eol != NULL ? eol + 1 : p + llen;
+      }
+    out[o] = '\0';
+}
+
 /* --- /learn-code: /read-code + persist the code into /db ------------- */
 
 /* train_text is defined with /entrainement below; forward-declared so
@@ -1493,13 +1537,21 @@ cmd_reply (const char *arg)
                                              ? strstr (reply, "gpt:") + 4
                                              : reply);
                             printf ("  💬 réponse textuelle (ancrée) :\n");
-                            /* print up to 800 chars of the answer */
+                            /* print up to 800 chars, re-indented if code */
                             char abuf[801];
                             size_t al = strlen (ans);
                             if (al > 800) al = 800;
                             memcpy (abuf, ans, al);
                             abuf[al] = '\0';
-                            printf ("  %s\n", abuf);
+                            if (strstr (abuf, "def ") || strstr (abuf, "import ")
+                                || strstr (abuf, "class ") || strstr (abuf, "```"))
+                              {
+                                char indented[1601];
+                                reindent_code (abuf, indented, sizeof indented);
+                                printf ("  %s\n", indented);
+                              }
+                            else
+                              printf ("  %s\n", abuf);
                           }
                         note_last_reply (query, out_text, url);
                         return;
@@ -1522,8 +1574,17 @@ cmd_reply (const char *arg)
         if (al > 2000) al = 2000;
         memcpy (abuf, ans, al);
         abuf[al] = '\0';
-        printf ("  💬 réponse (ancrée sur %s) :\n  %s\n",
-                url[0] != '\0' ? url : "cache local", abuf);
+        printf ("  💬 réponse (ancrée sur %s) :\n",
+                url[0] != '\0' ? url : "cache local");
+        if (strstr (abuf, "def ") || strstr (abuf, "import ")
+            || strstr (abuf, "class ") || strstr (abuf, "```"))
+          {
+            char indented[4001];
+            reindent_code (abuf, indented, sizeof indented);
+            printf ("  %s\n", indented);
+          }
+        else
+          printf ("  %s\n", abuf);
         note_last_reply (query, abuf, url);
         return;
       }
