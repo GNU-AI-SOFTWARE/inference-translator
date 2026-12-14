@@ -93,6 +93,9 @@ def mount(mount_point, prep, cmd, dry_run, settle=0):
 
 
 def prep_dir(mp):
+    # If a previous translator left a file node here, remove it first
+    if os.path.exists(mp) and not os.path.isdir(mp):
+        os.unlink(mp)
     os.makedirs(mp, exist_ok=True)
 
 
