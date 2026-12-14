@@ -2286,7 +2286,7 @@ training_train (const char *arg)
         epochs = 100;
 
     /* locate the trainer next to the binary: <bindir>/../scripts/ */
-    char script[1536];
+    char script[1600];
     ssize_t n = readlink ("/proc/self/exe", script, sizeof script - 1);
     if (n > 0)
       {
@@ -2295,14 +2295,20 @@ training_train (const char *arg)
         if (slash != NULL)
           {
             *slash = '\0';
-            char cand[1600];
+            char cand[sizeof script + 64];
             snprintf (cand, sizeof cand, "%s/../scripts/train-from-db.py",
                       script);
             if (access (cand, R_OK) == 0)
-                snprintf (script, sizeof script, "%s", cand);
+              {
+                size_t cl = strlen (cand);
+                if (cl < sizeof script)
+                  {
+                    memcpy (script, cand, cl + 1);
+                  }
+              }
             else
-                snprintf (script, sizeof script,
-                          "scripts/train-from-db.py");
+              snprintf (script, sizeof script,
+                        "scripts/train-from-db.py");
           }
       }
     else
