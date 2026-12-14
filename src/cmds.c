@@ -2295,7 +2295,7 @@ training_train (const char *arg)
         if (slash != NULL)
           {
             *slash = '\0';
-            char cand[1400];
+            char cand[1600];
             snprintf (cand, sizeof cand, "%s/../scripts/train-from-db.py",
                       script);
             if (access (cand, R_OK) == 0)
