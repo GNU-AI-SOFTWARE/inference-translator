@@ -2077,8 +2077,35 @@ ensure_ephemeral_neuron (void)
               "settrans -a /llm1 %s 2>/dev/null", b);
     if (system (cmd) != 0)
         return 0;
-    if (write_root_line ("/llm1", "2,4,1", 5) != 0)
-        return 0;
+    /* Load the trained model if one exists (topology 10,20,5 from
+     * train-from-db.py), otherwise fall back to the default 2,4,1. */
+    const char *models[] = {
+        "/root/GNU-AI/model-hf-fr.nn",
+        "/root/GNU-AI/model-hf.nn",
+        "/root/gnuai-model.nn",
+        NULL
+    };
+    int loaded = 0;
+    for (int i = 0; models[i] != NULL && !loaded; i++)
+      {
+        if (access (models[i], R_OK) == 0)
+          {
+            char lcmd[2200];
+            snprintf (lcmd, sizeof lcmd, "load %s", models[i]);
+            if (write_root_line ("/llm1", lcmd, strlen (lcmd)) == 0)
+              {
+                sleep (1);
+                if (read_root ("/llm1", probe, sizeof probe) > 0
+                    && strstr (probe, "Trained") != NULL)
+                  loaded = 1;
+              }
+          }
+      }
+    if (!loaded)
+      {
+        if (write_root_line ("/llm1", "2,4,1", 5) != 0)
+            return 0;
+      }
     sleep (1);
     if (read_root ("/llm1", probe, sizeof probe) <= 0
         || strstr (probe, "Neuron") == NULL)
