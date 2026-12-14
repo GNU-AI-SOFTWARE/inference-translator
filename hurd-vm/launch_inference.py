@@ -290,7 +290,10 @@ def main():
         if use_db:
             argv += ["--db", "/db"]
         argv += ["--orchestrate", "/orchestrate"]
-        os.execv(cli_bin, argv)
+        try:
+            os.execv(cli_bin, argv)
+        except OSError as e:
+            print(f"[warn] cannot exec {cli_bin}: {e} — falling back to REPL")
     repl("/inference")
     return 0
 
