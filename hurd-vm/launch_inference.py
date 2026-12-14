@@ -155,11 +155,54 @@ def setup_postgres(dry_run):
     return ok
 
 
+def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai password=gnuai", top=3):
+    """Search training_data in PostgreSQL for the best matching records
+    (IDF-like scoring on word overlap) and return the answer text.
+    Same idea as inf_training_answer() in the C client."""
+    import subprocess as sp
+    qwords = set(w.lower().strip(".,;:!?()[]{}'\"") for w in query.split() if len(w) > 2)
+    if not qwords:
+        return None
+    sql = ("SELECT source_url, content FROM training_data "
+           "WHERE content ILIKE '%' || $1 || '%' "
+           "ORDER BY id DESC LIMIT 50")
+    # Simple approach: fetch recent records, score by word overlap
+    r = sp.run(["psql", conninfo, "-tA", "-F", "\t", "-c",
+                "SELECT source_url, left(content, 2000) FROM training_data ORDER BY id DESC LIMIT 100"],
+               capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    best = []
+    for line in r.stdout.strip().splitlines():
+        parts = line.split("\t", 1)
+        if len(parts) < 2:
+            continue
+        url, content = parts
+        cwords = set(w.lower().strip(".,;:!?()[]{}'\"") for w in content.split())
+        score = len(qwords & cwords)
+        if score > 0:
+            best.append((score, url, content))
+    if not best:
+        return None
+    best.sort(key=lambda x: -x[0])
+    # Extract the answer part: after "gpt:" if present, else the content
+    _, url, content = best[0]
+    if "gpt:" in content:
+        ans = content.split("gpt:", 1)[1].strip()
+    elif "\n---\n" in content:
+        ans = content.split("\n---\n", 1)[1].strip()
+    else:
+        ans = content.strip()
+    return {"answer": ans[:500], "source": url, "score": best[0][0],
+            "matches": len(best)}
+
+
 def repl(mount_point):
     """Minimal fallback client over the /inference nodes.
 
-    Supports /submit (write prompt, poll status) and /reply <question>
-    (probe /llm1..N, send input vector, read neuron output).
+    Supports /submit (write prompt, poll status, show text answer from
+    /db training data) and /reply <question> (probe /llm1..N, send input
+    vector, read neuron output + text answer).
     """
     print("inference REPL (fallback): type a prompt, /reply QUESTION, "
           "/sigmoid, /quit to exit")
@@ -220,6 +263,11 @@ def repl(mount_point):
                         pass
             if llm is None:
                 print("  aucun neurone disponible")
+            # Text answer from training data
+            ans = db_search_answer(query)
+            if ans:
+                print(f"  💬 réponse (ancrée sur {ans['source']}, score {ans['score']}, {ans['matches']} correspondances):")
+                print(f"  {ans['answer']}")
             continue
         # Default: /submit semantics — write to /inference/prompt
         with open(os.path.join(mount_point, "prompt"), "w") as f:
@@ -237,6 +285,11 @@ def repl(mount_point):
                     print(f.read())
             except OSError as e:
                 print(f"({node}: {e})")
+        # Text answer from training data
+        ans = db_search_answer(line.strip())
+        if ans:
+            print(f"💬 réponse (ancrée sur {ans['source']}, score {ans['score']}):")
+            print(f"  {ans['answer']}")
 
 
 def text_to_vector(text, size):
