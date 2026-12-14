@@ -1059,6 +1059,15 @@ cmd_read_code (const char *arg)
 
 /* --- /learn-code: /read-code + persist the code into /db ------------- */
 
+/* train_text is defined with /entrainement below; forward-declared so
+   /learn-code can route the fetched page through /llm1..N neurons
+   before storing {input,output} pairs in /db. */
+static size_t train_text (const char *source_url, long http_status,
+                          const char *text,
+                          char llms[][32], int nllm, unsigned in_size);
+/* collect_neurons is defined with /entrainement below too. */
+static int collect_neurons (char llms[][32], int *nllm, unsigned *in_size);
+
 void
 cmd_learn_code (const char *arg)
 {
@@ -1106,9 +1115,34 @@ cmd_learn_code (const char *arg)
     inf_sha256_hex (sum, (const unsigned char *) body, blen);
     char rec[300000];
     inf_training_record (rec, sizeof rec, urlbuf, status, body, sum);
-    free (body);
     db_store_and_report (rec);
     training_cache_append (rec);
+
+    /* Phase E2: route the page through /llm1..N neurons so /db gets
+     * {input, output} pairs (not just the raw text) — same pipeline
+     * as /entrainement.  Best effort: skipped when no neuron answers. */
+    {
+        char llms[16][32];
+        int nllm = 0;
+        unsigned in_size = 0;
+        if (collect_neurons (llms, &nllm, &in_size) == 0)
+          {
+            printf ("  passage par l'orchestrateur → %d neurone(s) "
+                    "(/llm1..N, entrée %u)...\n", nllm, in_size);
+            size_t nrec = train_text (urlbuf, status, body,
+                                      llms, nllm, in_size);
+            printf ("  %zu paire(s) {input→output} enregistrée(s) dans /db "
+                    "via les neurones\n", nrec);
+          }
+        else
+          {
+            printf ("  aucun neurone monté (/llm1..N) — page stockée "
+                    "brute uniquement\n"
+                    "  montez-en un: settrans -a /llm1 "
+                    "neuron-translator ...\n");
+          }
+    }
+    free (body);
 }
 
 /* Append one training record line to the local NDJSON cache that
