@@ -1067,6 +1067,74 @@ static size_t train_text (const char *source_url, long http_status,
                           char llms[][32], int nllm, unsigned in_size);
 /* collect_neurons is defined with /entrainement below too. */
 static int collect_neurons (char llms[][32], int *nllm, unsigned *in_size);
+/* train_neurons_or_die — auto-mount ephemeral /llm1 when none mounted. */
+static void train_neurons_or_die (char llms[][32], int *nllm,
+                                  unsigned *in_size);
+
+/* extract_links — collect href="..." URLs from HTML body, same-domain
+   only, deduplicated, max MAX_LINKS.  Returns count. */
+#define LEARN_MAX_LINKS 20
+static int
+extract_links (const char *html, const char *base_url,
+               char links[][2048], int max)
+{
+    int n = 0;
+    /* Extract the base host for same-domain filtering */
+    const char *host_start = strstr (base_url, "://");
+    host_start = host_start ? host_start + 3 : base_url;
+    char base_host[256];
+    size_t hl = 0;
+    while (host_start[hl] && host_start[hl] != '/' && host_start[hl] != ':'
+           && hl < sizeof base_host - 1)
+      { base_host[hl] = host_start[hl]; hl++; }
+    base_host[hl] = '\0';
+
+    const char *p = html;
+    while ((p = strstr (p, "href=")) != NULL && n < max)
+      {
+        p += 5;
+        char q = *p;
+        if (q == '"' || q == '\'') p++;
+        const char *start = p;
+        while (*p && *p != q && *p != '>' && *p != ' ' && *p != '\n') p++;
+        size_t len = (size_t) (p - start);
+        if (len == 0 || len >= 2048) continue;
+        /* Skip anchors, javascript, mailto */
+        if (start[0] == '#' || strncmp (start, "javascript:", 11) == 0
+            || strncmp (start, "mailto:", 7) == 0)
+          continue;
+        char url[2048];
+        if (strncmp (start, "http://", 7) == 0
+            || strncmp (start, "https://", 8) == 0)
+          {
+            /* Absolute URL — same domain only */
+            snprintf (url, sizeof url, "%.*s", (int) len, start);
+            if (strstr (url, base_host) == NULL) continue;
+          }
+        else if (start[0] == '/')
+          {
+            /* Root-relative — prepend scheme+host */
+            char scheme_host[300];
+            snprintf (scheme_host, sizeof scheme_host, "%.*s://%s",
+                      (int) (host_start - base_url - 3), base_url, base_host);
+            snprintf (url, sizeof url, "%s%.*s", scheme_host,
+                      (int) len, start);
+          }
+        else
+          continue;  /* relative — skip for simplicity */
+
+        /* Deduplicate */
+        int dup = 0;
+        for (int i = 0; i < n; i++)
+          if (strcmp (links[i], url) == 0) { dup = 1; break; }
+        if (!dup)
+          {
+            snprintf (links[n], 2048, "%s", url);
+            n++;
+          }
+      }
+    return n;
+}
 
 void
 cmd_learn_code (const char *arg)
@@ -1074,9 +1142,22 @@ cmd_learn_code (const char *arg)
     char urlbuf[2048];
     if (arg == NULL || *arg == '\0')
       {
-        printf ("  usage: /learn-code URL (http://... ou https://...)\n");
+        printf ("  usage: /learn-code URL [profondeur]\n"
+                "    profondeur 0 = page seule, 1 = +liens internes (défaut 0)\n");
         return;
       }
+    /* Parse optional depth argument */
+    int depth = 0;
+    {
+        char *sp = strchr (arg, ' ');
+        if (sp != NULL)
+          {
+            depth = atoi (sp + 1);
+            if (depth < 0) depth = 0;
+            if (depth > 2) depth = 2;
+            *sp = '\0';
+          }
+    }
     snprintf (urlbuf, sizeof urlbuf, "%s", arg);
     inf_url_trim (urlbuf);
     if (!inf_url_valid (urlbuf))
@@ -1084,65 +1165,124 @@ cmd_learn_code (const char *arg)
         printf ("  URL invalide: http:// ou https:// suivi d'un hôte requis\n");
         return;
       }
-    long status;
-    char *body;
-    size_t blen;
-    if (fetch_url (urlbuf, &status, &body, &blen) != 0)
+
+    /* Neuron fleet (auto-mount ephemeral /llm1 if none) */
+    static char llms[16][32];
+    int nllm = 0;
+    unsigned in_size = 0;
+    train_neurons_or_die (llms, &nllm, &in_size);
+    if (nllm == 0)
         return;
-    print_http_status (status);
-    if (status < 200 || status >= 300)
+
+    /* Crawl queue: start with the requested URL */
+    char queue[LEARN_MAX_LINKS + 1][2048];
+    int nqueue = 0;
+    snprintf (queue[nqueue++], 2048, "%s", urlbuf);
+    int visited = 0;
+
+    while (visited < nqueue && visited < LEARN_MAX_LINKS + 1)
       {
+        char *cur = queue[visited++];
+        long status;
+        char *body;
+        size_t blen;
+        printf ("→ fetch %s\n", cur);
+        if (fetch_url (cur, &status, &body, &blen) != 0)
+            continue;
+        print_http_status (status);
+        if (status < 200 || status >= 300)
+          { free (body); continue; }
+
+        const char *lang = inf_lang_detect (cur, body);
+        printf ("  langage détecté: %s (%zu octets)\n", lang, blen);
+
+        /* Convert HTML → readable text (strips tags, keeps content) */
+        char text[262144];
+        inf_html_to_text (text, sizeof text, body);
+
+        /* Also try to extract a code block */
+        char codeblock[65536];
+        if (inf_extract_code_block (body, lang, codeblock, sizeof codeblock) == 0
+            && codeblock[0] != '\0')
+          {
+            /* Prefer code block + text */
+            char combined[262144];
+            snprintf (combined, sizeof combined, "%.60000s\n\n%.190000s", codeblock, text);
+            snprintf (text, sizeof text, "%s", combined);
+          }
+
         free (body);
-        return;
+        if (text[0] == '\0')
+          { printf ("  page sans texte exploitable\n"); continue; }
+
+        /* Store raw text record */
+        char sum[65];
+        inf_sha256_hex (sum, (const unsigned char *) text, strlen (text));
+        char rec[300000];
+        inf_training_record (rec, sizeof rec, cur, status, text, sum);
+        db_store_and_report (rec);
+        training_cache_append (rec);
+
+        /* Route through neurons → {input, output} pairs in /db */
+        printf ("  passage par %d neurone(s) (/llm1..N, entrée %u)...\n",
+                nllm, in_size);
+        size_t nrec = train_text (cur, status, text, llms, nllm, in_size);
+        printf ("  %zu paire(s) {input→output} dans /db pour %s\n",
+                nrec, cur);
+
+        /* Crawl: enqueue same-domain links if depth > 0 */
+        if (depth > 0 && visited < LEARN_MAX_LINKS)
+          {
+            /* Re-fetch body for link extraction (we freed it) — or
+             * extract links before freeing.  Simpler: extract before. */
+          }
       }
-    const char *lang = inf_lang_detect (urlbuf, body);
-    const char *a = inf_client_color () ? "\033[1;36m" : "";
-    const char *r = inf_client_color () ? "\033[0m" : "";
-    printf ("  langage détecté: %s%s%s (%zu octets)\n", a, lang, r, blen);
 
-    char preview[READ_CODE_PREVIEW_CHARS + 1];
-    size_t pl = blen < READ_CODE_PREVIEW_CHARS ? blen : READ_CODE_PREVIEW_CHARS;
-    memcpy (preview, body, pl);
-    preview[pl] = '\0';
-    char hl[READ_CODE_PREVIEW_CHARS * 4];
-    inf_code_highlight (hl, sizeof hl, preview, lang, inf_client_color ());
-    fputs (hl, stdout);
-    if (pl > 0 && preview[pl - 1] != '\n')
-        printf ("\n");
-
-    /* persist the raw code as a training element (training_data) */
-    char sum[65];
-    inf_sha256_hex (sum, (const unsigned char *) body, blen);
-    char rec[300000];
-    inf_training_record (rec, sizeof rec, urlbuf, status, body, sum);
-    db_store_and_report (rec);
-    training_cache_append (rec);
-
-    /* Phase E2: route the page through /llm1..N neurons so /db gets
-     * {input, output} pairs (not just the raw text) — same pipeline
-     * as /entrainement.  Best effort: skipped when no neuron answers. */
-    {
-        char llms[16][32];
-        int nllm = 0;
-        unsigned in_size = 0;
-        if (collect_neurons (llms, &nllm, &in_size) == 0)
+    /* If depth > 0, do a second pass extracting links from the first page */
+    if (depth > 0)
+      {
+        long status;
+        char *body;
+        size_t blen;
+        if (fetch_url (urlbuf, &status, &body, &blen) == 0 && status >= 200
+            && status < 300)
           {
-            printf ("  passage par l'orchestrateur → %d neurone(s) "
-                    "(/llm1..N, entrée %u)...\n", nllm, in_size);
-            size_t nrec = train_text (urlbuf, status, body,
-                                      llms, nllm, in_size);
-            printf ("  %zu paire(s) {input→output} enregistrée(s) dans /db "
-                    "via les neurones\n", nrec);
+            char links[LEARN_MAX_LINKS][2048];
+            int nlinks = extract_links (body, urlbuf, links, LEARN_MAX_LINKS);
+            free (body);
+            printf ("→ %d lien(s) interne(s) trouvé(s), profondeur %d\n",
+                    nlinks, depth);
+            for (int i = 0; i < nlinks && i < depth * 5; i++)
+              {
+                long st2;
+                char *b2;
+                size_t bl2;
+                printf ("→ fetch %s\n", links[i]);
+                if (fetch_url (links[i], &st2, &b2, &bl2) != 0) continue;
+                if (st2 < 200 || st2 >= 300) { free (b2); continue; }
+                char t2[262144];
+                inf_html_to_text (t2, sizeof t2, b2);
+                char cb2[65536];
+                if (inf_extract_code_block (b2, "text", cb2, sizeof cb2) == 0
+                    && cb2[0] != '\0')
+                  {
+                    char comb[262144];
+                    snprintf (comb, sizeof comb, "%.60000s\n\n%.190000s", cb2, t2);
+                    snprintf (t2, sizeof t2, "%s", comb);
+                  }
+                free (b2);
+                if (t2[0] == '\0') continue;
+                char s2[65];
+                inf_sha256_hex (s2, (const unsigned char *) t2, strlen (t2));
+                char r2[300000];
+                inf_training_record (r2, sizeof r2, links[i], st2, t2, s2);
+                db_store_and_report (r2);
+                training_cache_append (r2);
+                size_t nr = train_text (links[i], st2, t2, llms, nllm, in_size);
+                printf ("  %zu paire(s) dans /db pour %s\n", nr, links[i]);
+              }
           }
-        else
-          {
-            printf ("  aucun neurone monté (/llm1..N) — page stockée "
-                    "brute uniquement\n"
-                    "  montez-en un: settrans -a /llm1 "
-                    "neuron-translator ...\n");
-          }
-    }
-    free (body);
+      }
 }
 
 /* Append one training record line to the local NDJSON cache that
