@@ -10,6 +10,7 @@
 
 #include "inference.h"
 
+#include <ctype.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <strings.h>
@@ -251,6 +252,27 @@ inf_training_search (const char *ndjson, const char *query,
               {
                 double sc = training_score_idf (content, words, nw, df,
                                                 nrec);
+                /* Boost code records when the query asks for code:
+                 * "code", "python", "fonction", "function", etc. */
+                char qlow[512];
+                snprintf (qlow, sizeof qlow, "%s", query);
+                for (char *c = qlow; *c; c++)
+                    *c = (char) tolower ((unsigned char) *c);
+                if (strstr (qlow, "code") || strstr (qlow, "python")
+                    || strstr (qlow, "fonction") || strstr (qlow, "function")
+                    || strstr (qlow, "script") || strstr (qlow, "programme"))
+                  {
+                    char clow[262144];
+                    snprintf (clow, sizeof clow, "%s", content);
+                    for (char *c = clow; *c; c++)
+                        *c = (char) tolower ((unsigned char) *c);
+                    if (strstr (clow, "def ") || strstr (clow, "```")
+                        || strstr (clow, "import ") || strstr (clow, "class "))
+                        sc += 5.0;
+                    /* Prefer records with a gpt: answer */
+                    if (strstr (clow, "\ngpt:"))
+                        sc += 2.0;
+                  }
                 if (sc > best)
                   {
                     best = sc;

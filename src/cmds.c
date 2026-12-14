@@ -1481,6 +1481,26 @@ cmd_reply (const char *arg)
                                                 vals, nv) > 0)
                             printf ("  réponse du LLM (texte décodé) : %s\n",
                                     decoded);
+                        /* Also show the anchored text answer: extract the
+                           gpt: part of the best matching record's content
+                           so the user gets the actual code/text, not just
+                           the sigmoid bars. */
+                        if (reply != NULL && reply[0] != '\0')
+                          {
+                            const char *gpt = strstr (reply, "\ngpt:");
+                            const char *ans = gpt != NULL ? gpt + 5
+                                          : (strstr (reply, "gpt:") != NULL
+                                             ? strstr (reply, "gpt:") + 4
+                                             : reply);
+                            printf ("  💬 réponse textuelle (ancrée) :\n");
+                            /* print up to 800 chars of the answer */
+                            char abuf[801];
+                            size_t al = strlen (ans);
+                            if (al > 800) al = 800;
+                            memcpy (abuf, ans, al);
+                            abuf[al] = '\0';
+                            printf ("  %s\n", abuf);
+                          }
                         note_last_reply (query, out_text, url);
                         return;
                       }
