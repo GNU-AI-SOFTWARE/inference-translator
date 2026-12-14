@@ -168,25 +168,20 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
            "ORDER BY id DESC LIMIT 50")
     # Fetch recent records with a unique record separator (content has newlines)
     r = sp.run(["psql", conninfo, "-tA", "-c",
-                "SELECT source_url || E'\\n===REC===\\n' || left(content, 2000) "
+                "SELECT source_url || '===REC===' || left(content, 2000) "
                 "FROM training_data ORDER BY id DESC LIMIT 100"],
                capture_output=True, text=True)
     if r.returncode != 0:
         return None
     best = []
-    for rec in r.stdout.split("===REC===\n"):
-        rec = rec.strip()
-        if not rec or "\t" in rec:
-            # first record may have the url on its own line
-            lines = rec.split("\n", 1)
-            if len(lines) < 2:
-                continue
-            url, content = lines[0].strip(), lines[1]
-        else:
+    for rec in r.stdout.split("===REC==="):
+        rec = rec.strip("\n")
+        if not rec:
             continue
-        # handle case where url and content are on separate lines
-        if not content.strip():
+        nl = rec.index("\n") if "\n" in rec else -1
+        if nl < 0:
             continue
+        url, content = rec[:nl].strip(), rec[nl + 1:]
         cwords = set(w.lower().strip(".,;:!?()[]{}'\"") for w in content.split())
         score = len(qwords & cwords)
         if score > 0:
