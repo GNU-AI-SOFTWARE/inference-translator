@@ -166,22 +166,26 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
     sql = ("SELECT source_url, content FROM training_data "
            "WHERE content ILIKE '%' || $1 || '%' "
            "ORDER BY id DESC LIMIT 50")
-    # Fetch recent records with a unique record separator (content has newlines)
-    r = sp.run(["psql", conninfo, "-tA", "-c",
-                "SELECT source_url || '===REC===' || left(content, 2000) "
-                "FROM training_data ORDER BY id DESC LIMIT 100"],
+    # Fetch recent records: one row per record, url and content separated
+    # by a tab (content tabs were escaped on insert as \t literal).
+    r = sp.run(["psql", conninfo, "-tA", "-F", "\t", "-c",
+                "SELECT source_url, left(content, 2000) FROM training_data "
+                "ORDER BY id DESC LIMIT 200"],
                capture_output=True, text=True)
     if r.returncode != 0:
         return None
+    # psql -tA prints each row on its own line, but content may contain
+    # real newlines → rejoin: lines starting with "hf://" or "http" start
+    # a new record, continuation lines belong to the previous content.
+    records = []
+    for line in r.stdout.splitlines():
+        if line.startswith(("hf://", "http://", "https://")) and "\t" in line:
+            url, content = line.split("\t", 1)
+            records.append([url, content])
+        elif records:
+            records[-1][1] += "\n" + line
     best = []
-    for rec in r.stdout.split("===REC==="):
-        rec = rec.strip("\n")
-        if not rec:
-            continue
-        nl = rec.index("\n") if "\n" in rec else -1
-        if nl < 0:
-            continue
-        url, content = rec[:nl].strip(), rec[nl + 1:]
+    for url, content in records:
         cwords = set(w.lower().strip(".,;:!?()[]{}'\"") for w in content.split())
         score = len(qwords & cwords)
         if score > 0:
