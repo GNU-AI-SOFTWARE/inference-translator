@@ -185,10 +185,13 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
     if not best:
         return None
     best.sort(key=lambda x: -x[0])
-    # Extract the answer part: after "gpt:" if present, else the content
+    # Extract the answer part: after "gpt:" if present, else after ---
     _, url, content = best[0]
-    if "gpt:" in content:
-        ans = content.split("gpt:", 1)[1].strip()
+    low = content.lower()
+    if "\ngpt:" in low:
+        ans = content[low.index("\ngpt:") + 5:].strip()
+    elif "gpt:" in low:
+        ans = content[low.index("gpt:") + 4:].strip()
     elif "\n---\n" in content:
         ans = content.split("\n---\n", 1)[1].strip()
     else:
