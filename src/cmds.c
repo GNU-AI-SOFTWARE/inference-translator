@@ -2051,6 +2051,9 @@ find_neuron (void)
     if (access ("/root/neuron-translator/src/sigmoid-neuron-translator",
                 X_OK) == 0)
         return "/root/neuron-translator/src/sigmoid-neuron-translator";
+    if (access ("/root/GNU-AI/neuron-translator/src/sigmoid-neuron-translator",
+                X_OK) == 0)
+        return "/root/GNU-AI/neuron-translator/src/sigmoid-neuron-translator";
     if (access ("/usr/local/bin/sigmoid-neuron-translator", X_OK) == 0)
         return "/usr/local/bin/sigmoid-neuron-translator";
     return "sigmoid-neuron-translator";
