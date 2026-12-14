@@ -166,18 +166,27 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
     sql = ("SELECT source_url, content FROM training_data "
            "WHERE content ILIKE '%' || $1 || '%' "
            "ORDER BY id DESC LIMIT 50")
-    # Simple approach: fetch recent records, score by word overlap
-    r = sp.run(["psql", conninfo, "-tA", "-F", "\t", "-c",
-                "SELECT source_url, left(content, 2000) FROM training_data ORDER BY id DESC LIMIT 100"],
+    # Fetch recent records with a unique record separator (content has newlines)
+    r = sp.run(["psql", conninfo, "-tA", "-c",
+                "SELECT source_url || E'\\n===REC===\\n' || left(content, 2000) "
+                "FROM training_data ORDER BY id DESC LIMIT 100"],
                capture_output=True, text=True)
     if r.returncode != 0:
         return None
     best = []
-    for line in r.stdout.strip().splitlines():
-        parts = line.split("\t", 1)
-        if len(parts) < 2:
+    for rec in r.stdout.split("===REC===\n"):
+        rec = rec.strip()
+        if not rec or "\t" in rec:
+            # first record may have the url on its own line
+            lines = rec.split("\n", 1)
+            if len(lines) < 2:
+                continue
+            url, content = lines[0].strip(), lines[1]
+        else:
             continue
-        url, content = parts
+        # handle case where url and content are on separate lines
+        if not content.strip():
+            continue
         cwords = set(w.lower().strip(".,;:!?()[]{}'\"") for w in content.split())
         score = len(qwords & cwords)
         if score > 0:
