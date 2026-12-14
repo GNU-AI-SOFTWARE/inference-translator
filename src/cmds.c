@@ -1509,9 +1509,24 @@ cmd_reply (const char *arg)
             printf ("  neurone %s indisponible — repli sur le cache\n", llm);
           }
     }
-    /* LLM-like fallback when no /llm<N> neuron is mounted: compose a
-       short grounded answer from the best-matching sentences of the
-       training records instead of dumping the raw record below. */
+    /* LLM-like fallback: show the gpt: answer part of the best matching
+       record directly (the full code/text), not sentence-extracted. */
+    if (reply != NULL && reply[0] != '\0')
+      {
+        const char *gpt = strstr (reply, "\ngpt:");
+        const char *ans = gpt != NULL ? gpt + 5
+                          : (strstr (reply, "gpt:") != NULL
+                             ? strstr (reply, "gpt:") + 4 : reply);
+        char abuf[2001];
+        size_t al = strlen (ans);
+        if (al > 2000) al = 2000;
+        memcpy (abuf, ans, al);
+        abuf[al] = '\0';
+        printf ("  💬 réponse (ancrée sur %s) :\n  %s\n",
+                url[0] != '\0' ? url : "cache local", abuf);
+        note_last_reply (query, abuf, url);
+        return;
+      }
     char answer[4096];
     if (inf_training_answer (cache, query, answer, sizeof answer, 3) > 0)
       {
