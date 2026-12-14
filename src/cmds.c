@@ -2286,7 +2286,7 @@ training_train (const char *arg)
         epochs = 100;
 
     /* locate the trainer next to the binary: <bindir>/../scripts/ */
-    char script[1280];
+    char script[1536];
     ssize_t n = readlink ("/proc/self/exe", script, sizeof script - 1);
     if (n > 0)
       {
