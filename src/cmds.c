@@ -858,7 +858,8 @@ cmd_help (void)
     printf ("                             (1 URL/ligne, '#' = commentaire, 'url|branche')\n");
     printf ("    /db put [table] <titre> <contenu...>  insert dans /db via le db-translator\n");
     printf ("                             (PostgreSQL). Défaut: table feedback\n");
-    printf ("                             (prompt=titre, response=contenu, rating=note).\n");
+    printf ("                             (prompt=titre, response=contenu,\n");
+    printf ("                              rating=good, source_url=cli://db-put).\n");
     printf ("                             ex. /db put \"ma note\" \"contenu…\"\n");
     printf ("    /db get [table]          lit une table via /db (défaut: feedback, limit 200)\n");
     printf ("  Note: sans argument, /inbox /projet /casquette /url affichent l'aide\n");
@@ -3712,7 +3713,7 @@ db_put (const char *rest)
     if (strcmp (table, "feedback") == 0)
         snprintf (rec, sizeof rec,
                   "{\"table\": \"feedback\", \"row\": {\"prompt\": \"%s\", "
-                  "\"response\": \"%s\", \"rating\": \"note\", "
+                  "\"response\": \"%s\", \"rating\": \"good\", "
                   "\"source_url\": \"cli://db-put\"}}", et, ec);
     else
         snprintf (rec, sizeof rec,
