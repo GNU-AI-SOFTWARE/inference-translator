@@ -856,8 +856,9 @@ cmd_help (void)
     printf ("                             developpement-personnel (défaut: contexte)\n");
     printf ("    /auto                    ingère toutes les URL de ~/db/urls.txt\n");
     printf ("                             (1 URL/ligne, '#' = commentaire, 'url|branche')\n");
-    printf ("    /db put <branche> <titre> <contenu...>   écrit une entrée horodatée\n");
-    printf ("    /db get [branche]        lit la base ~/db/workspace.json (tout ou une branche)\n");
+    printf ("    /db put <table> <titre> <contenu...>   insert dans /db via le db-translator\n");
+    printf ("                             (PostgreSQL) ; ex. /db put notes titre \"contenu…\"\n");
+    printf ("    /db get [table]          lit une table via /db (défaut: notes, limit 200)\n");
     printf ("  Note: sans argument, /inbox /projet /casquette /url affichent l'aide\n");
     printf ("  de launch_inference.py.\n");
     printf ("  Tâches de /task :");
@@ -3621,6 +3622,128 @@ cmd_workflow (const char *sub, const char *arg)
         printf ("  (launch_inference.py a retourné %d)\n", rc);
 }
 
+/* JSON-escape src into dst (guillemets, antislashs, caractères de
+ * contrôle) ; renvoie la longueur écrite. */
+static size_t
+json_escape (char *dst, size_t dstsz, const char *src)
+{
+    size_t n = 0;
+    for (const char *p = src; *p != '\0' && n + 7 < dstsz; p++)
+      {
+        if (*p == '"' || *p == '\\')
+          {
+            dst[n++] = '\\';
+            dst[n++] = *p;
+          }
+        else if ((unsigned char) *p < 0x20)
+            n += (size_t) snprintf (dst + n, dstsz - n, "\\u%04x",
+                                    (unsigned) *p);
+        else
+            dst[n++] = *p;
+      }
+    dst[n] = '\0';
+    return n;
+}
+
+/* /db put <table> <titre> <contenu...> — insertion via le translator /db
+ * (db-translator → PostgreSQL), protocole ligne JSON {"table","row"}. */
+static void
+db_put (const char *rest)
+{
+    char table[64] = "", titre[256] = "";
+    const char *p = rest;
+    size_t i = 0;
+    while (*p == ' ')
+        p++;
+    while (p[i] != '\0' && p[i] != ' ' && i < sizeof table - 1)
+      {
+        table[i] = p[i];
+        i++;
+      }
+    table[i] = '\0';
+    p += i;
+    while (*p == ' ')
+        p++;
+    size_t j = 0;
+    while (p[j] != '\0' && p[j] != ' ' && j < sizeof titre - 1)
+      {
+        titre[j] = p[j];
+        j++;
+      }
+    titre[j] = '\0';
+    p += j;
+    while (*p == ' ')
+        p++;
+    if (table[0] == '\0' || titre[0] == '\0' || *p == '\0')
+      {
+        printf ("  usage: /db put <table> <titre> <contenu...>\n");
+        return;
+      }
+    char et[600], ec[16000], rec[17000];
+    json_escape (et, sizeof et, titre);
+    json_escape (ec, sizeof ec, p);
+    snprintf (rec, sizeof rec,
+              "{\"table\": \"%s\", \"row\": {\"titre\": \"%s\", "
+              "\"contenu\": \"%s\"}}", table, et, ec);
+    int st = db_store_rec (rec);
+    if (st == 1)
+        printf ("  enregistré dans /db (table %s) : %s\n", table, titre);
+    else if (st == 0)
+        printf ("  doublon ignoré (table %s) : %s\n", table, titre);
+    else
+        printf ("  échec d'écriture dans /db — translator monté ? "
+                "(settrans -a /db db-translator --conninfo \"dbname=gnuai\")"
+                " ; table « %s » existante ?\n", table);
+}
+
+/* /db get [table] — lecture via le translator /db (défaut: table notes). */
+static void
+db_get (const char *rest)
+{
+    char table[64] = "notes";
+    if (rest != NULL && *rest != '\0')
+      {
+        size_t i = 0;
+        while (rest[i] != '\0' && rest[i] != ' ' && i < sizeof table - 1)
+          {
+            table[i] = rest[i];
+            i++;
+          }
+        table[i] = '\0';
+      }
+    char req[256];
+    snprintf (req, sizeof req, "{\"select\": \"%s\", \"limit\": 200}", table);
+    static char resp[1024 * 1024];
+    if (write_root_line (g_db, req, strlen (req)) != 0
+        || read_root (g_db, resp, sizeof resp) < 0)
+      {
+        printf ("  /db illisible — translator monté ? "
+                "(settrans -a /db db-translator --conninfo \"dbname=gnuai\")\n");
+        return;
+      }
+    const char *rows = strstr (resp, "\"rows\"");
+    if (rows == NULL)
+      {
+        printf ("  réponse /db inattendue : %.120s\n", resp);
+        return;
+      }
+    rows = strchr (rows, '[');
+    if (rows == NULL)
+        return;
+    long n = 0;
+    char obj[65536];
+    for (const char *q = rows + 1;
+         n < 50 && (q = next_json_object (q, obj, sizeof obj)) != NULL;)
+      {
+        char t[256] = "", c[4096] = "";
+        (void) inf_json_str_field (obj, "titre", t, sizeof t);
+        (void) inf_json_str_field (obj, "contenu", c, sizeof c);
+        printf ("  - %s\n    %s\n", t[0] != '\0' ? t : obj, c);
+        n++;
+      }
+    printf ("  %ld ligne(s) dans la table « %s »\n", n, table);
+}
+
 void
 cmd_db (const char *arg)
 {
@@ -3638,17 +3761,10 @@ cmd_db (const char *arg)
       }
     if (sub[0] == '\0' || strcmp (sub, "status") == 0)
         db_status ();
-    else if (strcmp (sub, "put") == 0 || strcmp (sub, "get") == 0)
-      {
-        /* /db put <branche> <titre> <contenu...> et /db get [branche] :
-           délégués au workspace ~/db/workspace.json via launch_inference.py */
-        if (strcmp (sub, "put") == 0 && *rest == '\0')
-          {
-            printf ("  usage: /db put <branche> <titre> <contenu...>\n");
-            return;
-          }
-        cmd_workflow ("db", arg);
-      }
+    else if (strcmp (sub, "put") == 0)
+        db_put (rest);
+    else if (strcmp (sub, "get") == 0)
+        db_get (rest);
     else if (strcmp (sub, "search") == 0)
       {
         if (*rest == '\0')
@@ -3727,7 +3843,8 @@ cmd_db (const char *arg)
                 total);
       }
     else
-        printf ("  usage: /db status | /db search MOT... | /db list [N] | /db count | /db sync\n");
+        printf ("  usage: /db status | /db search MOT... | /db list [N] | /db count | /db sync\n"
+                "         /db put <table> <titre> <contenu...> | /db get [table]\n");
 }
 
 /* hf_train — /entrainement hf://... [dir]: download every file of the
