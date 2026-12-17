@@ -143,6 +143,34 @@ inf_client_parse_command (const char *line, char *arg, size_t argsz)
               }
             return cmd;
           }
+
+    /* Workflow GTD commands, outside the frozen inf_actions[] table:
+       they are delegated to ~/launch_inference.py (see cmd_workflow). */
+    static const struct { const char *name; enum inf_client_cmd cmd; } wf[] =
+      {
+        { "/inbox", INF_CMD_INBOX },
+        { "/projet", INF_CMD_PROJET },
+        { "/casquette", INF_CMD_CASQUETTE },
+        { "/url", INF_CMD_URL },
+        { "/auto", INF_CMD_AUTO },
+      };
+    for (size_t i = 0; i < sizeof wf / sizeof wf[0]; i++)
+        if (strlen (wf[i].name) == clen
+            && strncmp (line, wf[i].name, clen) == 0)
+          {
+            const char *a = sp != NULL ? sp + 1 : "";
+            while (*a == ' ')
+                a++;
+            size_t alen = strlen (a);
+            while (alen > 0 && (a[alen - 1] == ' ' || a[alen - 1] == '\n'
+                                || a[alen - 1] == '\r'))
+                alen--;
+            if (alen >= argsz)
+                alen = argsz - 1;
+            memcpy (arg, a, alen);
+            arg[alen] = '\0';
+            return wf[i].cmd;
+          }
     return INF_CMD_UNKNOWN;
 }
 

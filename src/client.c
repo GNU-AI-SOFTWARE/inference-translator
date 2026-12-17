@@ -374,6 +374,21 @@ handle_line (const char *line, size_t llen, bool escaped)
           case INF_CMD_CONVERSATION:
             cmd_conversation (arg);
             break;
+          case INF_CMD_INBOX:
+            cmd_workflow ("inbox", arg);
+            break;
+          case INF_CMD_PROJET:
+            cmd_workflow ("projet", arg);
+            break;
+          case INF_CMD_CASQUETTE:
+            cmd_workflow ("casquette", arg);
+            break;
+          case INF_CMD_URL:
+            cmd_workflow ("url", arg);
+            break;
+          case INF_CMD_AUTO:
+            cmd_workflow ("auto", arg);
+            break;
           case INF_CMD_SIGMOID:
             cmd_sigmoid ();
             break;

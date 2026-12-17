@@ -839,7 +839,7 @@ cmd_help (void)
     for (size_t i = 0; i < inf_actions_count; i++)
         printf ("    %-8s %s\n", inf_actions[i].command,
                 inf_actions[i].help);
-    printf ("  Workflow GTD (hors table gelée, via ~/launch_inference.py) :\n");
+    printf ("  Workflow GTD (délégué à ~/launch_inference.py) :\n");
     printf ("    inbox <texte>      capturer dans ~/workspace/inbox (boîte de réception)\n");
     printf ("    inbox list         lister les éléments à traiter\n");
     printf ("    projet <nom> …     créer un projet (résultat attendu, prochaine action)\n");
@@ -3567,6 +3567,47 @@ db_list (const char *nstr)
       }
 }
 
+/* --- Workflow GTD: délégation à ~/launch_inference.py -------------------
+   Commandes documentées dans /help (section « Workflow GTD ») mais hors
+   de la table gelée inf_actions[] : /inbox /projet /casquette /url /auto.
+   L'argument est passé à launch_inference.py avec échappement shell. */
+void
+cmd_workflow (const char *sub, const char *arg)
+{
+    const char *home = getenv ("HOME");
+    char script[4096];
+    snprintf (script, sizeof script, "%s/launch_inference.py",
+              (home != NULL && *home != '\0') ? home : ".");
+    if (access (script, R_OK) != 0)
+      {
+        printf ("  %s introuvable — le workflow GTD n'est pas installé ici\n",
+                script);
+        return;
+      }
+    /* L'argument est transmis tel quel (le shell découpe les mots) ;
+       seules les apostrophes sont échappées (' -> '\''). */
+    char q[8192];
+    size_t o = 0;
+    for (const char *p = (arg != NULL) ? arg : ""; *p != '\0' && o < sizeof q - 5;
+         p++)
+      {
+        if (*p == '\'')
+          {
+            memcpy (q + o, "'\\''", 4);
+            o += 4;
+          }
+        else
+            q[o++] = *p;
+      }
+    q[o] = '\0';
+    char cmd[16384];
+    snprintf (cmd, sizeof cmd, "python3 %s %s %s", script, sub, q);
+    printf ("  $ launch_inference.py %s\n", sub);
+    int rc = system (cmd);
+    if (rc != 0)
+        printf ("  (launch_inference.py a retourné %d)\n", rc);
+}
+
 void
 cmd_db (const char *arg)
 {
@@ -3584,6 +3625,17 @@ cmd_db (const char *arg)
       }
     if (sub[0] == '\0' || strcmp (sub, "status") == 0)
         db_status ();
+    else if (strcmp (sub, "put") == 0 || strcmp (sub, "get") == 0)
+      {
+        /* /db put <branche> <titre> <contenu...> et /db get [branche] :
+           délégués au workspace ~/db/workspace.json via launch_inference.py */
+        if (strcmp (sub, "put") == 0 && *rest == '\0')
+          {
+            printf ("  usage: /db put <branche> <titre> <contenu...>\n");
+            return;
+          }
+        cmd_workflow ("db", arg);
+      }
     else if (strcmp (sub, "search") == 0)
       {
         if (*rest == '\0')

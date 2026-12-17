@@ -228,6 +228,12 @@ enum inf_client_cmd
     INF_CMD_GOOD,
     INF_CMD_BAD,
     INF_CMD_CONVERSATION,
+    /* Workflow GTD — hors table gelée, délégué à ~/launch_inference.py */
+    INF_CMD_INBOX,
+    INF_CMD_PROJET,
+    INF_CMD_CASQUETTE,
+    INF_CMD_URL,
+    INF_CMD_AUTO,
     INF_CMD_UNKNOWN
 };
 

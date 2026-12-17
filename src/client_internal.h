@@ -68,6 +68,8 @@ void cmd_training (const char *arg);
 void cmd_hf (const char *arg);
 void cmd_db (const char *arg);
 void cmd_code (const char *arg);
+/* Workflow GTD: délègue à ~/launch_inference.py (sub = inbox|projet|...) */
+void cmd_workflow (const char *sub, const char *arg);
 void db_store_and_report (const char *rec);
 
 /* Append one training record line to the local NDJSON cache used by
