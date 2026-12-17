@@ -839,6 +839,14 @@ cmd_help (void)
     for (size_t i = 0; i < inf_actions_count; i++)
         printf ("    %-8s %s\n", inf_actions[i].command,
                 inf_actions[i].help);
+    printf ("  Workflow GTD (hors table gelée, via ~/launch_inference.py) :\n");
+    printf ("    inbox <texte>      capturer dans ~/workspace/inbox (boîte de réception)\n");
+    printf ("    inbox list         lister les éléments à traiter\n");
+    printf ("    projet <nom> …     créer un projet (résultat attendu, prochaine action)\n");
+    printf ("    casquette <nom> …  créer un rôle/contexte dans ~/workspace/casquettes\n");
+    printf ("    url <url> [branche]  charger une page web dans ~/db/workspace.json\n");
+    printf ("    auto               ingérer toutes les URL de ~/db/urls.txt\n");
+    printf ("    db put|get         écrire/lire la base ~/db/workspace.json\n");
     printf ("  Tâches de /task :");
     for (int t = 0; t <= INF_TASK_CUSTOM; t++)
         printf (" %s", inf_task_name ((enum inf_task) t));

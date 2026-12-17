@@ -296,7 +296,10 @@ usage (FILE *out)
              "Orchestrateur: /orchestrate par défaut (--orchestrate DIR ou $INFERENCE_ORCH).\n"
              "Cache d'entraînement (pour /reply): $INFERENCE_TRAINING ou $HOME/.inference-training.ndjson.\n"
              "Historique: $HOME/.history par défaut (--history FILE ou $INFERENCE_HISTORY),\n    flèche haut/bas pour rappeler une ligne.\n"
-             "Édition: DEL efface, Tab complète, '\\' échappe un '/' initial.\n");
+             "Édition: DEL efface, Tab complète, '\\' échappe un '/' initial.\n"
+             "Workflow GTD (via ~/launch_inference.py, hors commandes slash) :\n"
+             "    inbox <texte> | inbox list | projet <nom> … | casquette <nom> …\n"
+             "    url <url> [branche] | auto | db put|get — voir /help en interactif.\n");
 }
 
 static bool g_quit;
