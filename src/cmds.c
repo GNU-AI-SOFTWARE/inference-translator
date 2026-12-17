@@ -839,14 +839,27 @@ cmd_help (void)
     for (size_t i = 0; i < inf_actions_count; i++)
         printf ("    %-8s %s\n", inf_actions[i].command,
                 inf_actions[i].help);
-    printf ("  Workflow GTD (délégué à ~/launch_inference.py) :\n");
-    printf ("    inbox <texte>      capturer dans ~/workspace/inbox (boîte de réception)\n");
-    printf ("    inbox list         lister les éléments à traiter\n");
-    printf ("    projet <nom> …     créer un projet (résultat attendu, prochaine action)\n");
-    printf ("    casquette <nom> …  créer un rôle/contexte dans ~/workspace/casquettes\n");
-    printf ("    url <url> [branche]  charger une page web dans ~/db/workspace.json\n");
-    printf ("    auto               ingérer toutes les URL de ~/db/urls.txt\n");
-    printf ("    db put|get         écrire/lire la base ~/db/workspace.json\n");
+    printf ("  Workflow GTD — délégué à ~/launch_inference.py (workspace ~/workspace,\n");
+    printf ("  base ~/db/workspace.json) :\n");
+    printf ("    /inbox <texte...>        capture GTD dans ~/workspace/inbox/<horodatage>.md\n");
+    printf ("                             ex. /inbox appeler le dentiste mardi\n");
+    printf ("    /inbox list              liste les éléments en attente de traitement\n");
+    printf ("    /projet <nom> <desc...>  crée ~/workspace/projets/<nom>/README.md\n");
+    printf ("                             (résultat attendu + prochaine action vierge)\n");
+    printf ("                             ex. /projet site-web refonte vitrine avant juin\n");
+    printf ("    /casquette <nom> <desc…> crée ~/workspace/casquettes/<nom>/README.md\n");
+    printf ("                             (rôle/contexte GTD)\n");
+    printf ("                             ex. /casquette mentor accompagner 2 contributeurs\n");
+    printf ("    /url <url> [branche]     télécharge une page, extrait le texte et le\n");
+    printf ("                             stocke dans ~/db + ~/workspace/<branche>/\n");
+    printf ("                             branches: inbox projets casquettes contexte\n");
+    printf ("                             developpement-personnel (défaut: contexte)\n");
+    printf ("    /auto                    ingère toutes les URL de ~/db/urls.txt\n");
+    printf ("                             (1 URL/ligne, '#' = commentaire, 'url|branche')\n");
+    printf ("    /db put <branche> <titre> <contenu...>   écrit une entrée horodatée\n");
+    printf ("    /db get [branche]        lit la base ~/db/workspace.json (tout ou une branche)\n");
+    printf ("  Note: sans argument, /inbox /projet /casquette /url affichent l'aide\n");
+    printf ("  de launch_inference.py.\n");
     printf ("  Tâches de /task :");
     for (int t = 0; t <= INF_TASK_CUSTOM; t++)
         printf (" %s", inf_task_name ((enum inf_task) t));
