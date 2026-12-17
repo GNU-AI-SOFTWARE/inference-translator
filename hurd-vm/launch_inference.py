@@ -7,6 +7,8 @@ the interactive `inference` client.
 Run as root inside the VM (e.g. over `ssh -p 2222 root@127.0.0.1`):
 
     python3 /root/launch_inference.py                 # full stack
+    python3 /root/launch_inference.py inbox "idée"   # commande workflow GTD
+    python3 /root/launch_inference.py /help           # aide workflow
     python3 /root/launch_inference.py --no-db --no-web
     python3 /root/launch_inference.py --train --epochs 50   # + initial E2 training
     python3 /root/launch_inference.py --dry-run       # print the plan only
@@ -43,14 +45,309 @@ instead.
 """
 
 import argparse
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.request
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from pathlib import Path
 
 
 DRY = False
+
+# ---------------------------------------------------------------------
+# Workspace ontologique personnel (commandes GTD), embarquées pour que
+# ce script reste autonome dans la VM.  Mêmes commandes que le
+# launch_inference.py du host : init note list branche db url auto
+# install-cron inbox projet casquette help.
+# ---------------------------------------------------------------------
+
+WORKSPACE = Path.home() / "workspace"
+DB_DIR = Path.home() / "db"
+DB_FILE = DB_DIR / "workspace.json"
+
+ONTOLOGIE = {
+    "nom": "Workspace ontologique personnel",
+    "version": "1.1",
+    "branches": {
+        "inbox": {"description": "Boîte de réception GTD.", "sous-branches": []},
+        "projets": {"description": "Gestion des projets.",
+                    "sous-branches": ["en-cours", "termines", "idees"]},
+        "casquettes": {"description": "Rôles / casquettes.", "sous-branches": []},
+        "developpement-personnel": {
+            "description": "Développement personnel.",
+            "sous-branches": ["habitudes", "apprentissages", "bien-etre"]},
+        "contexte": {"description": "Notes de contexte du LLM.",
+                     "sous-branches": []},
+    },
+}
+
+WORKFLOW_CMDS = {"init", "note", "list", "branche", "db", "url", "auto",
+                 "install-cron", "inbox", "projet", "casquette",
+                 "help", "/help"}
+
+
+def db_load():
+    if DB_FILE.exists():
+        return json.loads(DB_FILE.read_text(encoding="utf-8"))
+    return {}
+
+
+def db_save(data):
+    DB_DIR.mkdir(parents=True, exist_ok=True)
+    DB_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False),
+                       encoding="utf-8")
+
+
+def wf_init():
+    for branche, spec in ONTOLOGIE["branches"].items():
+        (WORKSPACE / branche).mkdir(parents=True, exist_ok=True)
+        for sous in spec["sous-branches"]:
+            (WORKSPACE / branche / sous).mkdir(parents=True, exist_ok=True)
+    data = dict(ONTOLOGIE)
+    data["cree_le"] = datetime.now(timezone.utc).isoformat()
+    (WORKSPACE / "ontologie.json").write_text(
+        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Workspace initialisé : {WORKSPACE}")
+
+
+def wf_note(branche, titre, contenu):
+    if branche not in ONTOLOGIE["branches"]:
+        sys.exit(f"Branche inconnue : {branche!r}")
+    d = WORKSPACE / branche
+    d.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    p = d / f"{ts}_{titre.lower().replace(' ', '_')}.md"
+    p.write_text(f"# {titre}\n\n- branche : {branche}\n- date : {ts}\n\n"
+                 f"{contenu}\n", encoding="utf-8")
+    print(f"Note enregistrée : {p}")
+
+
+def wf_list():
+    d = WORKSPACE / "contexte"
+    notes = sorted(d.glob("*.md")) if d.exists() else []
+    print(f"Notes de contexte ({len(notes)}) :")
+    for n in notes:
+        print(f"  - {n.name}")
+
+
+def _slug(nom):
+    return re.sub(r"[^a-z0-9]+", "-", nom.lower()).strip("-") or "sans-nom"
+
+
+def wf_branche(nom, parent="casquettes"):
+    if parent not in ONTOLOGIE["branches"]:
+        sys.exit(f"Branche parente inconnue : {parent!r}")
+    p = WORKSPACE / parent / _slug(nom)
+    p.mkdir(parents=True, exist_ok=True)
+    print(f"Sous-branche créée : {p}")
+
+
+def db_write(branche, titre, contenu):
+    if branche not in ONTOLOGIE["branches"]:
+        sys.exit(f"Branche inconnue : {branche!r}")
+    data = db_load()
+    cle = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    data.setdefault(branche, {})[cle] = {"titre": titre, "contenu": contenu}
+    db_save(data)
+    print(f"Écrit dans {DB_FILE} : [{branche}] {cle} = {titre!r}")
+
+
+def db_read(branche=None):
+    data = db_load()
+    if branche:
+        for cle, e in sorted(data.get(branche, {}).items()):
+            print(f"  {cle} — {e['titre']}\n    {e['contenu']}")
+    else:
+        for b, entrees in data.items():
+            print(f"[{b}] {len(entrees)} entrée(s)")
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self._parts = []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._skip > 0:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if self._skip == 0:
+            self._parts.append(data)
+
+    def texte(self):
+        return re.sub(r"\s+", " ", " ".join(self._parts)).strip()
+
+
+def fetch_url(url, max_chars=20000):
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "launch_inference/1.0 (+hurd-vm)"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        raw = r.read().decode("utf-8", errors="replace")
+    if raw.lstrip()[:15].lower().startswith("<!doctype") or \
+            "<html" in raw.lower()[:500]:
+        ex = _TextExtractor()
+        ex.feed(raw)
+        texte = ex.texte()
+    else:
+        texte = raw
+    return texte[:max_chars]
+
+
+def wf_url(url, branche="contexte"):
+    if branche not in ONTOLOGIE["branches"]:
+        sys.exit(f"Branche inconnue : {branche!r}")
+    try:
+        contenu = fetch_url(url)
+    except Exception as e:
+        sys.exit(f"Échec du chargement de {url} : {e}")
+    data = db_load()
+    cle = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    data.setdefault(branche, {})[cle] = {"titre": url, "type": "url",
+                                         "url": url, "contenu": contenu}
+    db_save(data)
+    wf_note(branche, f"source_{cle}", f"Source : {url}\n\n{contenu[:2000]}")
+    print(f"URL chargée dans {DB_FILE} : {url} ({len(contenu)} caractères)")
+
+
+def wf_auto():
+    f = DB_DIR / "urls.txt"
+    if not f.exists():
+        sys.exit(f"Fichier d'URL introuvable : {f}")
+    ok = ko = 0
+    for ligne in f.read_text(encoding="utf-8").splitlines():
+        ligne = ligne.strip()
+        if not ligne or ligne.startswith("#"):
+            continue
+        url, _, branche = ligne.partition("|")
+        try:
+            wf_url(url.strip(), branche.strip() or "contexte")
+            ok += 1
+        except SystemExit as e:
+            print(f"  échec : {e}")
+            ko += 1
+    print(f"Auto-ingestion terminée : {ok} URL chargées, {ko} échec(s).")
+
+
+def wf_inbox(texte):
+    if texte is None:
+        d = WORKSPACE / "inbox"
+        items = sorted(d.glob("*.md")) if d.exists() else []
+        print(f"Boîte de réception ({len(items)} élément(s) à traiter) :")
+        for i in items:
+            print(f"  - {i.name}")
+        return
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    p = WORKSPACE / "inbox" / f"{ts}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(f"# {texte}\n\n- capturé le : {ts}\n- statut : à traiter\n",
+                 encoding="utf-8")
+    data = db_load()
+    data.setdefault("inbox", {})[ts] = {"titre": texte, "contenu": ""}
+    db_save(data)
+    print(f"Capturé dans l'inbox : {p}")
+
+
+def wf_projet(nom, desc):
+    d = WORKSPACE / "projets" / _slug(nom)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "README.md").write_text(
+        f"# Projet : {nom}\n\n## Résultat attendu\n{desc}\n\n"
+        "## Prochaine action\n- \n\n## Notes\n- \n", encoding="utf-8")
+    data = db_load()
+    cle = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    data.setdefault("projets", {})[cle] = {"titre": nom, "contenu": desc,
+                                           "dossier": str(d)}
+    db_save(data)
+    print(f"Projet créé : {d}")
+
+
+def wf_casquette(nom, desc):
+    d = WORKSPACE / "casquettes" / _slug(nom)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "README.md").write_text(
+        f"# Casquette : {nom}\n\n## Responsabilités\n{desc}\n\n## Notes\n- \n",
+        encoding="utf-8")
+    data = db_load()
+    cle = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    data.setdefault("casquettes", {})[cle] = {"titre": nom, "contenu": desc,
+                                              "dossier": str(d)}
+    db_save(data)
+    print(f"Casquette créée : {d}")
+
+
+def wf_install_cron(freq="0 * * * *"):
+    script = os.path.abspath(__file__)
+    ligne = (f"{freq} cd {Path.home()} && python3 {script} auto "
+             f">> {DB_DIR}/auto.log 2>&1")
+    try:
+        cur = subprocess.run(["crontab", "-l"], capture_output=True,
+                             text=True).stdout
+    except FileNotFoundError:
+        sys.exit("crontab n'est pas disponible.")
+    if "launch_inference.py auto" in cur:
+        print("La tâche cron est déjà installée.")
+        return
+    subprocess.run(["crontab", "-"], input=cur + ligne + "\n", text=True,
+                   check=True)
+    print(f"Tâche cron installée : {ligne}")
+
+
+WORKFLOW_HELP = """
+Commandes workflow (workspace ontologique, ~/workspace + ~/db) :
+    init | note <branche> <titre> <contenu...> | list | branche <nom> [parent]
+    db put <branche> <titre> <contenu...> | db get [branche]
+    url <url> [branche] | auto | install-cron [cron]
+    inbox <texte...> | inbox list | projet <nom> <desc...> | casquette <nom> <desc...>
+Sans commande : boot la pile GNU AI (comportement historique).
+"""
+
+
+def run_workflow(cmd, args):
+    """Dispatch one workflow command; returns a process exit code."""
+    if cmd in ("help", "/help"):
+        print(__doc__.splitlines()[0])
+        print(WORKFLOW_HELP)
+        return 0
+    if cmd == "init":
+        wf_init()
+    elif cmd == "note" and len(args) >= 3:
+        wf_note(args[0], args[1], " ".join(args[2:]))
+    elif cmd == "list":
+        wf_list()
+    elif cmd == "branche" and args:
+        wf_branche(args[0], args[1] if len(args) > 1 else "casquettes")
+    elif cmd == "db" and len(args) >= 2 and args[0] == "put":
+        db_write(args[1], args[2], " ".join(args[3:]))
+    elif cmd == "db" and args and args[0] == "get":
+        db_read(args[1] if len(args) > 1 else None)
+    elif cmd == "url" and args:
+        wf_url(args[0], args[1] if len(args) > 1 else "contexte")
+    elif cmd == "auto":
+        wf_auto()
+    elif cmd == "install-cron":
+        wf_install_cron(args[0] if args else "0 * * * *")
+    elif cmd == "inbox":
+        wf_inbox(" ".join(args) if args and args[0] != "list" else None)
+    elif cmd == "projet" and len(args) >= 2:
+        wf_projet(args[0], " ".join(args[1:]))
+    elif cmd == "casquette" and len(args) >= 2:
+        wf_casquette(args[0], " ".join(args[1:]))
+    else:
+        print(WORKFLOW_HELP)
+        return 2
+    return 0
 
 
 def run(cmd, cwd=None, check=True):
@@ -343,6 +640,11 @@ def text_to_vector(text, size):
 
 
 def main():
+    # Workflow GTD commands (with or without leading '/'): run them and
+    # exit; anything else boots the translator stack as before.
+    if len(sys.argv) > 1 and sys.argv[1].lstrip("/") in WORKFLOW_CMDS:
+        return run_workflow(sys.argv[1].lstrip("/"), sys.argv[2:])
+
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--src-root", default="/root",
                     help="directory holding the project checkouts "
