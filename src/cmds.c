@@ -856,9 +856,11 @@ cmd_help (void)
     printf ("                             developpement-personnel (défaut: contexte)\n");
     printf ("    /auto                    ingère toutes les URL de ~/db/urls.txt\n");
     printf ("                             (1 URL/ligne, '#' = commentaire, 'url|branche')\n");
-    printf ("    /db put <table> <titre> <contenu...>   insert dans /db via le db-translator\n");
-    printf ("                             (PostgreSQL) ; ex. /db put notes titre \"contenu…\"\n");
-    printf ("    /db get [table]          lit une table via /db (défaut: notes, limit 200)\n");
+    printf ("    /db put [table] <titre> <contenu...>  insert dans /db via le db-translator\n");
+    printf ("                             (PostgreSQL). Défaut: table feedback\n");
+    printf ("                             (prompt=titre, response=contenu, rating=note).\n");
+    printf ("                             ex. /db put \"ma note\" \"contenu…\"\n");
+    printf ("    /db get [table]          lit une table via /db (défaut: feedback, limit 200)\n");
     printf ("  Note: sans argument, /inbox /projet /casquette /url affichent l'aide\n");
     printf ("  de launch_inference.py.\n");
     printf ("  Tâches de /task :");
@@ -3645,25 +3647,47 @@ json_escape (char *dst, size_t dstsz, const char *src)
     return n;
 }
 
-/* /db put <table> <titre> <contenu...> — insertion via le translator /db
- * (db-translator → PostgreSQL), protocole ligne JSON {"table","row"}. */
+/* Tables reconnues par le db-translator (contract.c). */
+static const char *const db_known_tables[] =
+  {
+    "runs", "run_instances", "incidents", "training_data", "ingest_jobs",
+    "aggregator_state", "feedback", "models", "curated_datasets", NULL
+  };
+
+/* /db put [table] <titre> <contenu...> — insertion via le translator /db
+ * (db-translator → PostgreSQL), protocole ligne JSON {"table","row"}.
+ * Sans table explicite, la note part dans « feedback » (prompt=titre,
+ * response=contenu, rating="note"). */
 static void
 db_put (const char *rest)
 {
-    char table[64] = "", titre[256] = "";
+    char table[64] = "feedback";
+    char titre[256] = "";
     const char *p = rest;
-    size_t i = 0;
     while (*p == ' ')
         p++;
-    while (p[i] != '\0' && p[i] != ' ' && i < sizeof table - 1)
+    char w1[64] = "";
+    size_t i = 0;
+    while (p[i] != '\0' && p[i] != ' ' && i < sizeof w1 - 1)
       {
-        table[i] = p[i];
+        w1[i] = p[i];
         i++;
       }
-    table[i] = '\0';
-    p += i;
-    while (*p == ' ')
-        p++;
+    w1[i] = '\0';
+    int known = 0;
+    for (int k = 0; db_known_tables[k] != NULL; k++)
+        if (strcmp (w1, db_known_tables[k]) == 0)
+          {
+            known = 1;
+            break;
+          }
+    if (known)
+      {
+        snprintf (table, sizeof table, "%s", w1);
+        p += i;
+        while (*p == ' ')
+            p++;
+      }
     size_t j = 0;
     while (p[j] != '\0' && p[j] != ' ' && j < sizeof titre - 1)
       {
@@ -3674,17 +3698,26 @@ db_put (const char *rest)
     p += j;
     while (*p == ' ')
         p++;
-    if (table[0] == '\0' || titre[0] == '\0' || *p == '\0')
+    if (titre[0] == '\0' || *p == '\0')
       {
-        printf ("  usage: /db put <table> <titre> <contenu...>\n");
+        printf ("  usage: /db put [table] <titre> <contenu...>\n"
+                "         tables: feedback (défaut) runs run_instances "
+                "incidents training_data\n         ingest_jobs "
+                "aggregator_state models curated_datasets\n");
         return;
       }
     char et[600], ec[16000], rec[17000];
     json_escape (et, sizeof et, titre);
     json_escape (ec, sizeof ec, p);
-    snprintf (rec, sizeof rec,
-              "{\"table\": \"%s\", \"row\": {\"titre\": \"%s\", "
-              "\"contenu\": \"%s\"}}", table, et, ec);
+    if (strcmp (table, "feedback") == 0)
+        snprintf (rec, sizeof rec,
+                  "{\"table\": \"feedback\", \"row\": {\"prompt\": \"%s\", "
+                  "\"response\": \"%s\", \"rating\": \"note\", "
+                  "\"source_url\": \"cli://db-put\"}}", et, ec);
+    else
+        snprintf (rec, sizeof rec,
+                  "{\"table\": \"%s\", \"row\": {\"titre\": \"%s\", "
+                  "\"contenu\": \"%s\"}}", table, et, ec);
     int st = db_store_rec (rec);
     if (st == 1)
         printf ("  enregistré dans /db (table %s) : %s\n", table, titre);
@@ -3692,15 +3725,14 @@ db_put (const char *rest)
         printf ("  doublon ignoré (table %s) : %s\n", table, titre);
     else
         printf ("  échec d'écriture dans /db — translator monté ? "
-                "(settrans -a /db db-translator --conninfo \"dbname=gnuai\")"
-                " ; table « %s » existante ?\n", table);
+                "champs requis par la table « %s » ?\n", table);
 }
 
-/* /db get [table] — lecture via le translator /db (défaut: table notes). */
+/* /db get [table] — lecture via le translator /db (défaut: feedback). */
 static void
 db_get (const char *rest)
 {
-    char table[64] = "notes";
+    char table[64] = "feedback";
     if (rest != NULL && *rest != '\0')
       {
         size_t i = 0;
@@ -3736,7 +3768,9 @@ db_get (const char *rest)
          n < 50 && (q = next_json_object (q, obj, sizeof obj)) != NULL;)
       {
         char t[256] = "", c[4096] = "";
+        (void) inf_json_str_field (obj, "prompt", t, sizeof t);
         (void) inf_json_str_field (obj, "titre", t, sizeof t);
+        (void) inf_json_str_field (obj, "response", c, sizeof c);
         (void) inf_json_str_field (obj, "contenu", c, sizeof c);
         printf ("  - %s\n    %s\n", t[0] != '\0' ? t : obj, c);
         n++;
@@ -3844,7 +3878,7 @@ cmd_db (const char *arg)
       }
     else
         printf ("  usage: /db status | /db search MOT... | /db list [N] | /db count | /db sync\n"
-                "         /db put <table> <titre> <contenu...> | /db get [table]\n");
+                "         /db put [table] <titre> <contenu...> | /db get [table]\n");
 }
 
 /* hf_train — /entrainement hf://... [dir]: download every file of the
