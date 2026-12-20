@@ -1,0 +1,107 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
+#
+# launch_inference_host.sh — host (Debian GNU/Linux) equivalent of
+# launch_inference.py: instead of mounting Hurd translators with
+# settrans, it serves the same nodes as file pairs pumped by the
+# portable binaries, then execs the `inference` client.
+#
+# Usage:
+#   sh launch_inference_host.sh                 # interactive client
+#   sh launch_inference_host.sh --batch - <<EOF # batch commands
+#   /submit
+#   /entrainement --from /path/data.ndjson
+#   /reply bonjour
+#   /quit
+#   EOF
+#
+# Options: --src-root DIR (default /home/claire/GNU-AI),
+#          --work DIR (default mktemp), --keep (do not cleanup).
+# All extra args are passed to the inference client.
+
+set -u
+PIDS=""
+SRC_ROOT=/home/claire/GNU-AI
+WORK=""
+KEEP=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --src-root) SRC_ROOT=$(cd "$2" && pwd); shift 2;;
+        --work) WORK=$2; shift 2;;
+        --keep) KEEP=1; shift;;
+        *) break;;
+    esac
+done
+
+INF_BIN=$SRC_ROOT/inference-translator/src/inference
+ENG_BIN=$SRC_ROOT/inference-translator/src/inference-translator
+ORC_BIN=$SRC_ROOT/orchestrator-translator/src/orchestrator-translator
+DB_BIN=$SRC_ROOT/data-base-translator/src/db-translator
+for b in "$INF_BIN" "$ENG_BIN" "$ORC_BIN" "$DB_BIN"; do
+    [ -x "$b" ] || { echo "missing binary: $b (run make in each repo)" >&2; exit 1; }
+done
+
+[ -n "$WORK" ] || WORK=$(mktemp -d /tmp/gnuai-host.XXXXXX)
+mkdir -p "$WORK/llms"
+cleanup() {
+    [ "$KEEP" = 1 ] && return 0
+    [ -n "${PIDS:-}" ] && kill $PIDS 2>/dev/null
+    if [ -n "${PGBIN:-}" ] && [ -d "$WORK/cluster" ]; then
+        "$PGBIN/pg_ctl" -D "$WORK/cluster" stop -m immediate >/dev/null 2>&1
+    fi
+    [ "$KEEP" = 0 ] && rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+# --- disposable PostgreSQL cluster (free port, like e2e-env) --------
+PGBIN=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | tail -1)
+CI=""
+if [ -n "$PGBIN" ]; then
+    PGPORT=$(python3 -c 'import socket
+s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+    mkdir -p "$WORK/pgsock"
+    LC_ALL=C "$PGBIN/initdb" -D "$WORK/cluster" -U gnuai -A trust --no-locale >/dev/null 2>&1 \
+        || { echo "initdb failed" >&2; exit 1; }
+    "$PGBIN/pg_ctl" -D "$WORK/cluster" -l "$WORK/pg.log" \
+        -o "-c listen_addresses=127.0.0.1 -p $PGPORT -k $WORK/pgsock" -w start >/dev/null 2>&1 \
+        || { echo "pg_ctl start failed" >&2; exit 1; }
+    "$PGBIN/createdb" -h 127.0.0.1 -p "$PGPORT" -U gnuai gnuai >/dev/null 2>&1
+    CI="host=127.0.0.1 port=$PGPORT user=gnuai dbname=gnuai"
+fi
+STORAGE=mem
+[ -n "$CI" ] && STORAGE="dbexec:$DB_BIN"
+
+# --- node file pairs + pumps ------------------------------------------
+: > "$WORK/db.in";        : > "$WORK/db.out"
+: > "$WORK/orchestrate.in"; : > "$WORK/orchestrate.out"
+( tail -f "$WORK/db.in" | "$DB_BIN" --conninfo "$CI" >> "$WORK/db.out" 2>/dev/null ) & PIDS="$PIDS $!"
+( tail -f "$WORK/orchestrate.in" | "$ORC_BIN" --no-mount \
+    --instances "dir:$WORK/llms" --nodes 4 --fleet 32 --min-instances 4 \
+    --storage "$STORAGE" ${CI:+--conninfo "$CI"} >> "$WORK/orchestrate.out" 2>/dev/null ) & PIDS="$PIDS $!"
+
+# scripted llm instances (canned neuron answer)
+printf 'Output:\n[0]: 0.5\n[1]: 0.5\nLLM generation (last):\n  reponse stub\n' > "$WORK/answer.txt"
+i=1
+while [ $i -le 32 ]; do
+    : > "$WORK/llms/llm$i.in"
+    cp "$WORK/answer.txt" "$WORK/llms/llm$i.out"
+    ( in="$WORK/llms/llm$i.in"; out="$WORK/llms/llm$i.out"; n=0
+      while :; do
+        lines=$(wc -l < "$in" 2>/dev/null | tr -d ' '); [ -z "$lines" ] && lines=0
+        if [ "$lines" -gt "$n" ]; then n=$lines; cp "$WORK/answer.txt" "$out"; fi
+        sleep 0.05
+      done ) & PIDS="$PIDS $!"
+    i=$((i + 1))
+done
+
+# --- the /inference node engine (portable --root mode) -----------------
+mkdir -p "$WORK/inference"
+"$ENG_BIN" --root "$WORK/inference" >/dev/null 2>&1 & PIDS="$PIDS $!"
+sleep 1
+
+echo "GNU AI host stack up: work=$WORK storage=$STORAGE" >&2
+echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
+
+# --- exec the interactive/batch client --------------------------------
+exec "$INF_BIN" --mount "$WORK/inference" --db "$WORK/db" --orchestrate "$WORK/orchestrate" "$@"
