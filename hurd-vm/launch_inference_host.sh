@@ -203,12 +203,12 @@ CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestra
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     shift
     # show the $PS_PROMPT line once before the one-shot client
-    printf '%s \n' "$(gnuai_prompt)>" >&2
+    printf '%s\n> \n' "$(gnuai_prompt)"
     exec "$INF_BIN" $CLIENT_ARGS --batch "$@"
 fi
-printf '%s \n' "$(gnuai_prompt)>" >&2
+printf '%s\n> \n' "$(gnuai_prompt)"
 while IFS= read -r line; do
     [ -n "$line" ] || continue
     printf '%s\n' "$line" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
-    PS1='$(gnuai_prompt)> '; printf '%s \n' "$(gnuai_prompt)>"
+    PS1='$(gnuai_prompt)> '; printf '%s\n> \n' "$(gnuai_prompt)"
 done
