@@ -166,6 +166,8 @@ def record_lines(args):
                % args.curated)
     else:
         sql = 'select row_to_json(t) from training_data t order by id'
+        if args.max_records:
+            sql += ' limit %d' % args.max_records
     try:
         r = subprocess.run(
             ['psql', '-d', args.db, '-tA', '-c', sql],
