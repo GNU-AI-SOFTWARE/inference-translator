@@ -208,8 +208,11 @@ echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
 CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestrate"
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     shift
+    # show the $PS_PROMPT line once before the one-shot client
+    printf '%s' "$(gnuai_prompt)" >&2
     exec "$INF_BIN" $CLIENT_ARGS --batch "$@"
 fi
+printf '%s' "$(gnuai_prompt)" >&2
 while IFS= read -r line; do
     [ -n "$line" ] || continue
     printf '%s\n' "$line" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
