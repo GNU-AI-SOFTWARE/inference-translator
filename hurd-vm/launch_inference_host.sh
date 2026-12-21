@@ -246,7 +246,6 @@ if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
 fi
 printf '%s\n' "$(gnuai_prompt)"
 gnuai_sep
-printf '>\n'
 while IFS= read -r line; do
     run_one "$line"
     case "$line" in /quit|/exit) break;; esac
