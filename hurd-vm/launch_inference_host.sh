@@ -190,7 +190,13 @@ gnuai_prompt() {
     printf '\033[36m%s\033[0m \033[33mCPU %s%%\033[0m \033[32mRAM %s Mio\033[0m \033[35mDISK %s\033[0m \033[31mneurones %s\033[0m\n' "$ts" "$cpu" "$mem" "$disk" "$online"
 }
 gnuai_sep() {
-    printf '%s\n' "--------------------------------------------------------------------------------------------------------------------------------------------------"
+    # fill the dashes up to the terminal width (the frame edge)
+    local w=${COLUMNS:-$(tput cols 2>/dev/null)}
+    case "$w" in ''|*[!0-9]*) w=150;; esac
+    [ "$w" -lt 20 ] && w=20
+    local line=""
+    while [ ${#line} -lt "$w" ]; do line="${line}-"; done
+    printf '%.*s\n' "$w" "$line"
 }
 export PS_PROMPT='$(gnuai_prompt)>'
 PS1='$(gnuai_prompt)> '
