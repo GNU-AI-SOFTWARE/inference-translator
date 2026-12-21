@@ -189,6 +189,9 @@ gnuai_prompt() {
     online=$(ls "$WORK/llms"/llm*.in 2>/dev/null | wc -l | tr -d ' ')
     printf '\033[36m%s\033[0m \033[33mCPU %s%%\033[0m \033[32mRAM %s Mio\033[0m \033[35mDISK %s\033[0m \033[31mneurones %s\033[0m\n' "$ts" "$cpu" "$mem" "$disk" "$online"
 }
+gnuai_sep() {
+    printf '%s\n' "--------------------------------------------------------------------------------------------------------------------------------------------------"
+}
 export PS_PROMPT='$(gnuai_prompt)>'
 PS1='$(gnuai_prompt)> '
 export PS1
@@ -202,13 +205,19 @@ echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
 CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestrate"
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     shift
-    # show the $PS_PROMPT line once before the one-shot client
-    printf '%s\n> \n' "$(gnuai_prompt)"
-    exec "$INF_BIN" $CLIENT_ARGS --batch "$@"
+    # $PS_PROMPT display: stats line, dashed separator, then the client;
+    # the trailing '>' is printed after the client exits
+    printf '%s\n' "$(gnuai_prompt)"
+    gnuai_sep
+    "$INF_BIN" $CLIENT_ARGS --batch "$@"
+    rc=$?
+    printf '>\n'
+    exit $rc
 fi
-printf '%s\n> \n' "$(gnuai_prompt)"
 while IFS= read -r line; do
+    printf '%s\n' "$(gnuai_prompt)"
+    gnuai_sep
     [ -n "$line" ] || continue
     printf '%s\n' "$line" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
-    PS1='$(gnuai_prompt)> '; printf '%s\n> \n' "$(gnuai_prompt)"
+    printf '>\n'
 done
