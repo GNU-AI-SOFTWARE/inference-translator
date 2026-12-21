@@ -1474,7 +1474,7 @@ cmd_reply (const char *arg)
         printf ("  usage: /reply [question] — sinon le prompt courant sert de question\n");
         return;
       }
-    static char cache[4 * 1024 * 1024];
+    static char cache[128 * 1024 * 1024];  /* BSS, not stack: the HF cache is ~57 MB */
     ssize_t n = db_source (cache, sizeof cache);
     if (n <= 0)
       {
