@@ -213,9 +213,9 @@ CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestra
 # client answer, then the trailing '>' prompt — for --batch - (stdin)
 # and for the interactive loop alike.
 run_one() {
+    [ -n "$1" ] || return 0          # empty line: no prompt block at all
     printf '%s\n' "$(gnuai_prompt)"
     gnuai_sep
-    [ -n "$1" ] || { printf '>\n'; return 0; }
     printf '%s\n' "$1" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
     printf '>\n'
 }
