@@ -209,10 +209,23 @@ echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
 # --batch: one shot.  Interactive: a shell loop so $PS_PROMPT (stats +
 # neuron dots) is displayed before each command.
 CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestrate"
+# $PS_PROMPT display per command: stats line, dashed separator, the
+# client answer, then the trailing '>' prompt — for --batch - (stdin)
+# and for the interactive loop alike.
+run_one() {
+    printf '%s\n' "$(gnuai_prompt)"
+    gnuai_sep
+    [ -n "$1" ] || { printf '>\n'; return 0; }
+    printf '%s\n' "$1" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
+    printf '>\n'
+}
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     shift
-    # $PS_PROMPT display: stats line, dashed separator, then the client;
-    # the trailing '>' is printed after the client exits
+    if [ $# -eq 0 ] || [ "$1" = "-" ]; then
+        while IFS= read -r line; do run_one "$line"; done
+        exit 0
+    fi
+    # batch from a file: one shot, prompt around the whole run
     printf '%s\n' "$(gnuai_prompt)"
     gnuai_sep
     "$INF_BIN" $CLIENT_ARGS --batch "$@"
@@ -220,10 +233,4 @@ if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     printf '>\n'
     exit $rc
 fi
-while IFS= read -r line; do
-    printf '%s\n' "$(gnuai_prompt)"
-    gnuai_sep
-    [ -n "$line" ] || continue
-    printf '%s\n' "$line" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
-    printf '>\n'
-done
+while IFS= read -r line; do run_one "$line"; done
