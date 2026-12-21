@@ -225,7 +225,7 @@ run_one() {
     printf '%s\n' "$(gnuai_prompt)"
     gnuai_sep
     printf '%s\n' "$1" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
-    printf '>\n'
+    printf '>'
 }
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     shift
@@ -241,7 +241,7 @@ if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     gnuai_sep
     "$INF_BIN" $CLIENT_ARGS --batch "$@"
     rc=$?
-    printf '>\n'
+    printf '>'
     exit $rc
 fi
 printf '%s\n' "$(gnuai_prompt)"
