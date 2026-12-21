@@ -187,10 +187,10 @@ gnuai_prompt() {
     mem=$(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%d/%d", (t-a)/1024, t/1024}' /proc/meminfo)
     disk=$(df -h / | awk 'NR==2{print $3"/"$2" ("$5")"}')
     online=$(ls "$WORK/llms"/llm*.in 2>/dev/null | wc -l | tr -d ' ')
-    printf '\033[36m%s\033[0m \033[33mCPU %s%%\033[0m \033[32mRAM %s Mio\033[0m \033[35mDISK %s\033[0m \033[31mneurones %s\033[0m\n> ' "$ts" "$cpu" "$mem" "$disk" "$online"
+    printf '\033[36m%s\033[0m \033[33mCPU %s%%\033[0m \033[32mRAM %s Mio\033[0m \033[35mDISK %s\033[0m \033[31mneurones %s\033[0m\n' "$ts" "$cpu" "$mem" "$disk" "$online"
 }
-export PS_PROMPT='$(gnuai_prompt)'
-PS1='$(gnuai_prompt)'
+export PS_PROMPT='$(gnuai_prompt)>'
+PS1='$(gnuai_prompt)>'
 export PS1
 
 echo "GNU AI host stack up: work=$WORK storage=$STORAGE" >&2
@@ -203,12 +203,12 @@ CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestra
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     shift
     # show the $PS_PROMPT line once before the one-shot client
-    printf '%s' "$(gnuai_prompt)" >&2
+    printf '%s' "$(gnuai_prompt)>" >&2
     exec "$INF_BIN" $CLIENT_ARGS --batch "$@"
 fi
-printf '%s' "$(gnuai_prompt)" >&2
+printf '%s' "$(gnuai_prompt)>" >&2
 while IFS= read -r line; do
     [ -n "$line" ] || continue
     printf '%s\n' "$line" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
-    PS1='$(gnuai_prompt)'; printf '%s' "$(gnuai_prompt)"
+    PS1='$(gnuai_prompt)>'; printf '%s' "$(gnuai_prompt)>"
 done
