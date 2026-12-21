@@ -222,7 +222,10 @@ run_one() {
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     shift
     if [ $# -eq 0 ] || [ "$1" = "-" ]; then
-        while IFS= read -r line; do run_one "$line"; done
+        while IFS= read -r line; do
+            run_one "$line"
+            case "$line" in /quit|/exit) exit 0;; esac
+        done
         exit 0
     fi
     # batch from a file: one shot, prompt around the whole run
@@ -233,4 +236,7 @@ if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     printf '>\n'
     exit $rc
 fi
-while IFS= read -r line; do run_one "$line"; done
+while IFS= read -r line; do
+    run_one "$line"
+    case "$line" in /quit|/exit) break;; esac
+done
