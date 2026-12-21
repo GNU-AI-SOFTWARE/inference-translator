@@ -186,14 +186,8 @@ gnuai_prompt() {
     cpu=$(awk 'NR==FNR{u1=$2+$3+$4+$5+$6+$7+$8; i1=$5+$6+$7+$8; next} {u=$2+$3+$4+$5+$6+$7+$8; i=$5+$6+$7+$8; d=u-u1; if (d>0) printf "%.1f", (1-(i-i1)/d)*100; else printf "0.0"}' "$WORK/stat1" "$WORK/stat2" 2>/dev/null)
     mem=$(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%d/%d", (t-a)/1024, t/1024}' /proc/meminfo)
     disk=$(df -h / | awk 'NR==2{print $3"/"$2" ("$5")"}')
-    online=$(ls "$WORK/llms" 2>/dev/null | wc -l | tr -d ' ')
-    dots=""
-    i=0
-    while [ $i -lt 8 ]; do
-        if [ $i -lt $((online > 8 ? 8 : online)) ]; then dots="${dots}●"; else dots="${dots}○"; fi
-        i=$((i + 1))
-    done
-    printf '\033[36m%s\033[0m \033[33mCPU %s%%\033[0m \033[32mRAM %s Mio\033[0m \033[35mDISK %s\033[0m \033[31m%s\033[0m gnuai> ' "$ts" "$cpu" "$mem" "$disk" "$dots"
+    online=$(ls "$WORK/llms"/llm*.in 2>/dev/null | wc -l | tr -d ' ')
+    printf '\033[36m%s\033[0m \033[33mCPU %s%%\033[0m \033[32mRAM %s Mio\033[0m \033[35mDISK %s\033[0m \033[31mneurones %s\033[0m\n> ' "$ts" "$cpu" "$mem" "$disk" "$online"
 }
 export PS_PROMPT='$(gnuai_prompt)'
 PS1='$(gnuai_prompt)'
