@@ -25,11 +25,13 @@ PIDS=""
 SRC_ROOT=/home/claire/GNU-AI
 WORK=""
 KEEP=0
+LOAD_HF=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --src-root) SRC_ROOT=$(cd "$2" && pwd); shift 2;;
         --work) WORK=$2; shift 2;;
         --keep) KEEP=1; shift;;
+        --load-hf) LOAD_HF=1; shift;;
         *) break;;
     esac
 done
@@ -72,6 +74,66 @@ fi
 STORAGE=mem
 [ -n "$CI" ] && STORAGE="dbexec:$DB_BIN"
 
+# --load-hf: bulk-load all HuggingFace training data into this cluster
+if [ "$LOAD_HF" = 1 ] && [ -n "$CI" ] && [ -d "$SRC_ROOT/hf-data" ]; then
+    python3 - "$CI" "$SRC_ROOT/hf-data" <<'PYEOF'
+import csv, glob, hashlib, io, json, os, subprocess, sys
+ci, hf = sys.argv[1], sys.argv[2]
+env = dict(os.environ)
+for kv in ci.split():
+    k, v = kv.split("=", 1)
+    env["PG" + k.upper()] = v
+def stream_json_array(path):
+    dec = json.JSONDecoder()
+    buf = open(path, errors="replace").read()
+    i = buf.find("[")
+    if i < 0: return
+    i += 1; n = len(buf)
+    while i < n:
+        while i < n and buf[i] in " \t\r\n,": i += 1
+        if i >= n or buf[i] == "]": return
+        try: obj, j = dec.raw_decode(buf, i)
+        except json.JSONDecodeError: return
+        i = j; yield obj
+def rows(path):
+    ext = os.path.splitext(path)[1]
+    src = "hf://local/" + os.path.basename(path)
+    if ext in (".ndjson", ".jsonl"):
+        for line in open(path, errors="replace"):
+            line = line.strip()
+            if not line: continue
+            try: yield src, json.loads(line)
+            except Exception: continue
+    elif ext == ".json":
+        yield from ((src, o) for o in stream_json_array(path))
+    elif ext == ".parquet":
+        try:
+            import pyarrow.parquet as pq
+            t = pq.read_table(path)
+        except Exception:
+            return
+        for b in t.to_batches():
+            for r in b.to_pylist(): yield src, r
+def q(s):
+    b = io.StringIO(); csv.writer(b, quoting=csv.QUOTE_ALL).writerow([s])
+    return b.getvalue().rstrip("\r\n")
+p = subprocess.Popen(["psql", "-q", "-c",
+    "COPY training_data (source_url, http_status, content, checksum) FROM STDIN WITH (FORMAT csv)"],
+    stdin=subprocess.PIPE, text=True, env=env)
+seen = set(); n = 0
+for path in sorted(glob.glob(hf + "/*")):
+    for src, obj in rows(path):
+        c = obj.get("content") if isinstance(obj, dict) else None
+        c = str(c) if c is not None else json.dumps(obj, ensure_ascii=False)
+        cs = hashlib.sha256(c.encode()).hexdigest()
+        if cs in seen: continue
+        seen.add(cs)
+        p.stdin.write(f"{q(src)},{q('200')},{q(c)},{q(cs)}\n"); n += 1
+p.stdin.write("\\.\n"); p.stdin.close(); p.wait()
+print(f"--load-hf: {n} rows loaded", file=sys.stderr)
+PYEOF
+fi
+
 # --- node file pairs + pumps ------------------------------------------
 : > "$WORK/db.in";        : > "$WORK/db.out"
 : > "$WORK/orchestrate.in"; : > "$WORK/orchestrate.out"
@@ -99,6 +161,20 @@ done
 mkdir -p "$WORK/inference"
 "$ENG_BIN" --root "$WORK/inference" >/dev/null 2>&1 & PIDS="$PIDS $!"
 sleep 1
+
+# /reply reads the training cache: default to the full HuggingFace
+# cache when present so a fresh host session answers immediately.
+if [ -z "${INFERENCE_TRAINING:-}" ]; then
+    for c in /tmp/hf-full-cache.ndjson \
+             $SRC_ROOT/hf-data/training-cache.ndjson \
+             $HOME/.inference-training.ndjson; do
+        if [ -s "$c" ]; then
+            export INFERENCE_TRAINING=$c
+            echo "training cache: $INFERENCE_TRAINING" >&2
+            break
+        fi
+    done
+fi
 
 echo "GNU AI host stack up: work=$WORK storage=$STORAGE" >&2
 echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
