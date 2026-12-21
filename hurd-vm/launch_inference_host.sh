@@ -36,6 +36,14 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# --- singleton: only one launch_inference_host.sh at a time ------------
+LOCK=/tmp/gnuai-host.launch.lock
+exec 9>"$LOCK"
+if ! flock -n 9; then
+    echo "launch_inference_host.sh: already running (lock $LOCK)" >&2
+    exit 1
+fi
+
 INF_BIN=$SRC_ROOT/inference-translator/src/inference
 ENG_BIN=$SRC_ROOT/inference-translator/src/inference-translator
 ORC_BIN=$SRC_ROOT/orchestrator-translator/src/orchestrator-translator
