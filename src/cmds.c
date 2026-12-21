@@ -1089,38 +1089,23 @@ cmd_read_code (const char *arg)
 static void
 reindent_code (const char *src, char *out, size_t outsz)
 {
+    /* The stored code is already correctly indented: copy each line
+       verbatim (keeping its leading whitespace) and just add the
+       two-space display prefix.  Rebuilding indentation from keywords
+       mangled Python blocks (e.g. 'return' wrongly dedented). */
     if (outsz == 0) return;
     size_t o = 0;
-    int indent = 0;
     const char *p = src;
-    while (*p != '\0' && o + 8 < outsz)
+    while (*p != '\0' && o + 3 < outsz)
       {
-        /* collect one line */
         const char *eol = strchr (p, '\n');
         size_t llen = eol != NULL ? (size_t) (eol - p) : strlen (p);
-        /* skip leading whitespace of source line */
-        while (llen > 0 && (*p == ' ' || *p == '\t')) { p++; llen--; }
-        /* dedent keywords close a block before printing */
-        if (llen >= 6 && (strncmp (p, "return", 6) == 0
-                           || strncmp (p, "break", 5) == 0
-                           || strncmp (p, "continue", 8) == 0
-                           || strncmp (p, "pass", 4) == 0
-                           || strncmp (p, "raise", 5) == 0)
-            && (llen == 6 || p[6] == ' ' || p[6] == '\t'))
-          {
-            if (indent > 0) indent--;
-          }
-        /* print indent */
-        for (int i = 0; i < indent * 4 && o + 1 < outsz; i++)
-            out[o++] = ' ';
-        /* print line content */
+        out[o++] = ' ';
+        out[o++] = ' ';
         if (llen > outsz - o - 2) llen = outsz - o - 2;
         memcpy (out + o, p, llen);
         o += llen;
         out[o++] = '\n';
-        /* a line ending with ':' opens a new block */
-        if (llen > 0 && p[llen - 1] == ':')
-            indent++;
         p = eol != NULL ? eol + 1 : p + llen;
       }
     out[o] = '\0';
