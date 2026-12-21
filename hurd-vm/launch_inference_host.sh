@@ -176,8 +176,42 @@ if [ -z "${INFERENCE_TRAINING:-}" ]; then
     done
 fi
 
+# --- $PS_PROMPT: colored timestamp + CPU/RAM/DISK + neuron dots -------
+gnuai_prompt() {
+    local ts cpu mem disk dots i online
+    ts=$(date '+%H:%M:%S')
+    grep '^cpu ' /proc/stat > "$WORK/stat1"
+    sleep 0.2
+    grep '^cpu ' /proc/stat > "$WORK/stat2"
+    cpu=$(awk 'NR==FNR{u1=$2+$3+$4+$5+$6+$7+$8; i1=$5+$6+$7+$8; next} {u=$2+$3+$4+$5+$6+$7+$8; i=$5+$6+$7+$8; d=u-u1; if (d>0) printf "%.1f", (1-(i-i1)/d)*100; else printf "0.0"}' "$WORK/stat1" "$WORK/stat2" 2>/dev/null)
+    mem=$(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%d/%d", (t-a)/1024, t/1024}' /proc/meminfo)
+    disk=$(df -h / | awk 'NR==2{print $3"/"$2" ("$5")"}')
+    online=$(ls "$WORK/llms" 2>/dev/null | wc -l | tr -d ' ')
+    dots=""
+    i=0
+    while [ $i -lt 8 ]; do
+        if [ $i -lt $((online > 8 ? 8 : online)) ]; then dots="${dots}●"; else dots="${dots}○"; fi
+        i=$((i + 1))
+    done
+    printf '\033[36m%s\033[0m \033[33mCPU %s%%\033[0m \033[32mRAM %s Mio\033[0m \033[35mDISK %s\033[0m \033[31m%s\033[0m gnuai> ' "$ts" "$cpu" "$mem" "$disk" "$dots"
+}
+export PS_PROMPT='$(gnuai_prompt)'
+PS1='$(gnuai_prompt)'
+export PS1
+
 echo "GNU AI host stack up: work=$WORK storage=$STORAGE" >&2
 echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
 
-# --- exec the interactive/batch client --------------------------------
-exec "$INF_BIN" --mount "$WORK/inference" --db "$WORK/db" --orchestrate "$WORK/orchestrate" "$@"
+# --- run the client ----------------------------------------------------
+# --batch: one shot.  Interactive: a shell loop so $PS_PROMPT (stats +
+# neuron dots) is displayed before each command.
+CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestrate"
+if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
+    shift
+    exec "$INF_BIN" $CLIENT_ARGS --batch "$@"
+fi
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    printf '%s\n' "$line" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
+    PS1='$(gnuai_prompt)'; printf '%s' "$(gnuai_prompt)"
+done

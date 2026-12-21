@@ -81,6 +81,40 @@ inf_json_str_field (const char *json, const char *key,
                 c = '\t';
             else if (c == 'r')
                 c = '\r';
+            else if (c == 'u' && isxdigit ((unsigned char) v[1])
+                     && isxdigit ((unsigned char) v[2])
+                     && isxdigit ((unsigned char) v[3])
+                     && isxdigit ((unsigned char) v[4]))
+              {
+                /* \uXXXX -> UTF-8 (locale/UTF-8 clean output) */
+                unsigned cp = 0;
+                for (int k = 1; k <= 4; k++)
+                  {
+                    char h = v[k];
+                    cp <<= 4;
+                    cp |= (unsigned) (isdigit ((unsigned char) h) ? h - '0'
+                                      : (tolower ((unsigned char) h) - 'a' + 10));
+                  }
+                v += 4;
+                if (n + 4 < outsz)
+                  {
+                    if (cp < 0x80)
+                        out[n++] = (char) cp;
+                    else if (cp < 0x800)
+                      {
+                        out[n++] = (char) (0xc0 | (cp >> 6));
+                        out[n++] = (char) (0x80 | (cp & 0x3f));
+                      }
+                    else
+                      {
+                        out[n++] = (char) (0xe0 | (cp >> 12));
+                        out[n++] = (char) (0x80 | ((cp >> 6) & 0x3f));
+                        out[n++] = (char) (0x80 | (cp & 0x3f));
+                      }
+                  }
+                v++;
+                continue;
+              }
           }
         if (n + 1 < outsz)
             out[n++] = c;
