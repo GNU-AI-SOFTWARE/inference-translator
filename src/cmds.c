@@ -1068,10 +1068,37 @@ cmd_editor (void)
     narrate_path ("write", tmpl);   /* local file, outside the mount */            /* the buffer goes to the editor */
     char cmd[4400];
     snprintf (cmd, sizeof cmd, "%s '%s'", editor, tmpl);
+    if (!isatty (STDIN_FILENO))
+      {
+        /* Mode batch/pipé : le client n'a pas de TTY sur stdin. On essaie
+         * /dev/tty pour l'éditeur ; sinon on abandonne proprement. */
+        int t = open ("/dev/tty", O_RDWR);
+        if (t < 0)
+          {
+            printf ("  /editor nécessite un terminal interactif "
+                    "(pas de TTY disponible en mode batch)\n"
+                    "  utilisez /submit pour valider le buffer courant\n");
+            unlink (tmpl);
+            return;
+          }
+        close (t);
+      }
     pid_t pid = fork ();
     if (pid == 0)
       {
         restore_tio ();
+        if (!isatty (STDIN_FILENO))
+          {
+            int t = open ("/dev/tty", O_RDWR);
+            if (t >= 0)
+              {
+                dup2 (t, STDIN_FILENO);
+                dup2 (t, STDOUT_FILENO);
+                dup2 (t, STDERR_FILENO);
+                if (t > 2)
+                    close (t);
+              }
+          }
         execl ("/bin/sh", "sh", "-c", cmd, (char *) NULL);
         _exit (127);
       }
