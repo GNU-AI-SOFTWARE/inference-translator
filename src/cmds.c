@@ -1295,6 +1295,13 @@ cmd_submit (void)
 
     print_status_node ();
 
+    /* Affiche aussi la réponse ancrée (cache d'entraînement) du prompt
+     * soumis — comme /reply : en mode hôte one-shot, /submit est le
+     * point d'entrée, l'utilisateur attend sa réponse, pas seulement le
+     * statut « parsed ». */
+    if (g_blen > 0)
+        cmd_reply (g_buf);
+
     g_blen = 0;
     g_buf[0] = '\0';
 }
