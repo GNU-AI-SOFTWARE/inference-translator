@@ -15,6 +15,7 @@ par SHA1. Ne pas dépasser 100 Mo par fichier (limite GitHub) : d'où les shards
 | `python-code.ndjson` | `OpenLLM-France/Claire-Dialogue-French-CC-BY-SA` + local | 45 | amorçage python FR |
 | `python-code/part-*.ndjson` | `sahil2801/CodeAlpaca-20k`, `codeparrot/self-instruct-starcoder`, `ise-uiuc/Magicoder-OSS-Instruct-75K` | 64 836 | code Python EN/FR |
 | `hf-general/part-*.ndjson` | `Salesforce/wikitext` (wikitext-2), `garage-bAInd/Open-Platypus`, `timdettmers/openassistant-guanaco`, `roneneldan/TinyStories` | 417 276 | général EN (texte, conversations, instructions) |
+| `french-conv/part-*.ndjson` | `Volko76/smol-smoltalk-french-instruction-dataset`, `tbboukhari/Alpaca_french_instruct`, `wraps/everyday-conversations-llama3.1-2k-french` | 163 216 | conversations/instructions FR |
 | `openscad-code/part-*.ndjson` | `redcathode/thingiverse-openscad`, `ThomasTheMaker/OpenSCAD`, `ThomasTheMaker/Synthetic-OpenSCAD-16WSL`, `mepartha/openscad-vision-sft`, `supergoose/buzz_sources_298_openscad` | 30 024 | code OpenSCAD |
 
 Modèles entraînés (`.nn` v5, topologie 10,20,5) : voir `../hf-data/` local
