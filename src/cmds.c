@@ -3841,23 +3841,21 @@ db_load_records (char *buf, size_t bufsz)
     if (dbn == NULL || *dbn == '\0')
         dbn = "gnuai";
     char cmd[384];
-    snprintf (cmd, sizeof cmd,
-              "psql -d %s -tA -c \"select row_to_json(t) from training_data t "
-              "order by id\" 2>/dev/null", dbn);
-    FILE *pp = popen (cmd, "r");
-    if (pp == NULL)
-        return -1;
-    if (geteuid () == 0)
-      {
-        /* en root, le rôle SQL 'root' n'existe pas : passer par postgres */
-        pclose (pp);
+    /* Le rôle SQL de l'utilisateur courant n'existe pas forcément (root,
+     * claire...) : préférer l'utilisateur postgres via sudo quand c'est
+     * possible, sinon psql direct. */
+    if (system ("command -v sudo >/dev/null 2>&1 && sudo -n -u postgres true "
+                "2>/dev/null") == 0)
         snprintf (cmd, sizeof cmd,
                   "sudo -u postgres psql -d %s -tA -c \"select row_to_json(t) "
                   "from training_data t order by id\" 2>/dev/null", dbn);
-        pp = popen (cmd, "r");
-        if (pp == NULL)
-            return -1;
-      }
+    else
+        snprintf (cmd, sizeof cmd,
+                  "psql -d %s -tA -c \"select row_to_json(t) from "
+                  "training_data t order by id\" 2>/dev/null", dbn);
+    FILE *pp = popen (cmd, "r");
+    if (pp == NULL)
+        return -1;
     size_t w = 0;
     char line[300000];
     while (w + 1 < bufsz && fgets (line, sizeof line, pp) != NULL)
