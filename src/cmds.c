@@ -758,12 +758,13 @@ crawl_extract_links (const char *body, const char *base, char out[][2048],
                     && strcasecmp (ah, bhost) == 0)
                   {
                     size_t i;
-                    for (i = 0; i < *nout + added; i++)
+                    for (i = 0; i < *nout; i++)
                         if (strcmp (out[i], abs) == 0)
                             break;
-                    if (i == *nout + added && *nout + added < maxout)
+                    if (i == *nout && *nout < maxout)
                       {
-                        snprintf (out[*nout + added], 2048, "%s", abs);
+                        snprintf (out[*nout], 2048, "%s", abs);
+                        (*nout)++;
                         added++;
                       }
                   }
@@ -808,12 +809,13 @@ crawl_extract_links (const char *body, const char *base, char out[][2048],
                     && strcasecmp (ah, bhost) == 0)
                   {
                     size_t i;
-                    for (i = 0; i < *nout + added; i++)
+                    for (i = 0; i < *nout; i++)
                         if (strcmp (out[i], abs) == 0)
                             break;
-                    if (i == *nout + added && *nout + added < maxout)
+                    if (i == *nout && *nout < maxout)
                       {
-                        snprintf (out[*nout + added], 2048, "%s", abs);
+                        snprintf (out[*nout], 2048, "%s", abs);
+                        (*nout)++;
                         added++;
                       }
                   }
