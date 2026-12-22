@@ -176,7 +176,10 @@ def db_read(branche=None):
     data = db_load()
     if branche:
         for cle, e in sorted(data.get(branche, {}).items()):
-            print(f"  {cle} — {e['titre']}\n    {e['contenu']}")
+            if not isinstance(e, dict):
+                print(f"  {cle} — (entrée non structurée, ignorée)")
+                continue
+            print(f"  {cle} — {e.get('titre', '?')}\n    {e.get('contenu', '')}")
     else:
         for b, entrees in data.items():
             print(f"[{b}] {len(entrees)} entrée(s)")
