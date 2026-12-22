@@ -1748,13 +1748,18 @@ decode_training_text (char *text, size_t textsz)
         return;
     if (text[0] == '{' || text[0] == '[' || text[0] == '"')
       {
-        static const char *fields[] = { "value", "output", "text",
-                                        "content", "answer", NULL };
+        /* P0-5 (review .opencore 2026-12-22): prefer the "output" TEXT field
+         * of {"input":…,"output":…,"kind":…} records.  If "output" is a JSON
+         * array (neuron vector), skip it and try "answer"/"text"/"content",
+         * then fall back to "input" — never dump the raw JSON object. */
+        static const char *fields[] = { "output", "answer", "response",
+                                        "text", "content", "value",
+                                        "input", NULL };
         for (int i = 0; fields[i] != NULL; i++)
           {
             char sub[65536];
             if (inf_json_str_field (text, fields[i], sub, sizeof sub) == 0
-                && sub[0] != '\0')
+                && sub[0] != '\0' && sub[0] != '[')
               {
                 snprintf (text, textsz, "%s", sub);
                 break;
@@ -1769,6 +1774,17 @@ decode_training_text (char *text, size_t textsz)
         inf_json_unescape (text);
         if (try_extract (text, textsz))
             return;
+        /* P0-5: after unescape, if it became a {…} object again, re-extract */
+        if (text[0] == '{')
+          {
+            char sub[65536];
+            if (inf_json_str_field (text, "output", sub, sizeof sub) == 0
+                && sub[0] != '\0' && sub[0] != '[')
+                snprintf (text, textsz, "%s", sub);
+            else if (inf_json_str_field (text, "input", sub, sizeof sub) == 0
+                     && sub[0] != '\0')
+                snprintf (text, textsz, "%s", sub);
+          }
       }
     if (strstr (text, "\\n") != NULL || strstr (text, "\\t") != NULL
         || strstr (text, "\\u") != NULL)
@@ -1776,6 +1792,10 @@ decode_training_text (char *text, size_t textsz)
     /* one JSON-escape level still present (double-stored chunk): drop it */
     if (strstr (text, "\\\\") != NULL || strstr (text, "\\\"") != NULL)
       inf_json_unescape (text);
+    /* P0-5 final fallback: if still looks like a JSON object, extract its
+     * first string literal so the user never sees raw {"…":…} markup. */
+    if (text[0] == '{')
+      try_extract (text, textsz);
 }
 
 /* Phase B4: the last /reply exchange, rated by /good and /bad and

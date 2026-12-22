@@ -212,8 +212,32 @@ training_score_idf (const char *content, char words[][64], size_t nw,
     if (low == NULL)
         return 0;
     for (size_t i = 0; i < nw; i++)
-        if (df[i] > 0 && strstr (low, words[i]) != NULL)
-            score += nrec == 0 ? 1.0 : (double) nrec / (double) df[i];
+        {
+            if (df[i] == 0)
+                continue;
+            /* P0-4 (review .opencore 2026-12-22): word-boundary matching
+             * instead of raw strstr, so "art" no longer matches "heart"
+             * and "output" no longer matches every JSON key. */
+            const char *p = low;
+            while ((p = strstr (p, words[i])) != NULL)
+              {
+                int before_ok = (p == low)
+                    || !isalnum ((unsigned char) p[-1]);
+                int after_ok = !isalnum ((unsigned char) p[strlen (words[i])]);
+                if (before_ok && after_ok)
+                  {
+                    /* TF: count occurrences, log-dampened */
+                    score += (nrec == 0 ? 1.0 : (double) nrec / (double) df[i]);
+                    /* P0-3: second occurrence adds half (TF saturation) */
+                    const char *p2 = p + strlen (words[i]);
+                    if (strstr (p2, words[i]) != NULL)
+                        score += 0.5 * (nrec == 0 ? 1.0
+                                        : (double) nrec / (double) df[i]);
+                    break;
+                  }
+                p += strlen (words[i]);
+              }
+        }
     free (low);
     return score;
 }
@@ -252,28 +276,55 @@ inf_training_search (const char *ndjson, const char *query,
               {
                 double sc = training_score_idf (content, words, nw, df,
                                                 nrec);
-                /* Boost code records when the query asks for code:
-                 * "code", "python", "fonction", "function", etc. */
+                /* P0-3 (review .opencore 2026-12-22): break ties properly.
+                 * Old code used `sc > best` (strict), so the FIRST line
+                 * always won on ties — for single-word queries like
+                 * "bonjour" that meant the oldest qa-fr record.
+                 * Now: prefer chat/conv kinds for greetings/smalltalk,
+                 * boost gpt: answers, and on exact ties keep the LAST
+                 * (most recent) record via >= . */
                 char qlow[512];
                 snprintf (qlow, sizeof qlow, "%s", query);
                 for (char *c = qlow; *c; c++)
                     *c = (char) tolower ((unsigned char) *c);
+                char clow[262144];
+                snprintf (clow, sizeof clow, "%s", content);
+                for (char *c = clow; *c; c++)
+                    *c = (char) tolower ((unsigned char) *c);
+                /* Boost code records when the query asks for code */
                 if (strstr (qlow, "code") || strstr (qlow, "python")
                     || strstr (qlow, "fonction") || strstr (qlow, "function")
                     || strstr (qlow, "script") || strstr (qlow, "programme"))
                   {
-                    char clow[262144];
-                    snprintf (clow, sizeof clow, "%s", content);
-                    for (char *c = clow; *c; c++)
-                        *c = (char) tolower ((unsigned char) *c);
                     if (strstr (clow, "def ") || strstr (clow, "```")
                         || strstr (clow, "import ") || strstr (clow, "class "))
                         sc += 5.0;
-                    /* Prefer records with a gpt: answer */
-                    if (strstr (clow, "\ngpt:"))
-                        sc += 2.0;
                   }
-                if (sc > best)
+                /* Boost conversational records (kind=chat/conv or gpt: turns)
+                 * — especially for greetings and smalltalk. */
+                if (strstr (clow, "\"kind\": \"chat\"")
+                    || strstr (clow, "\"kind\":\"chat\"")
+                    || strstr (clow, "\"kind\": \"chat-fr\"")
+                    || strstr (clow, "\"kind\":\"chat-fr\"")
+                    || strstr (clow, "\"kind\": \"conv\"")
+                    || strstr (clow, "\"kind\":\"conv\"")
+                    || strstr (clow, "\ngpt:")
+                    || strstr (clow, "\"gpt:"))
+                    sc += 3.0;
+                /* Smalltalk detection: short queries that are greetings */
+                if (nw <= 2 && (strstr (qlow, "bonjour") || strstr (qlow, "salut")
+                    || strstr (qlow, "hello") || strstr (qlow, "coucou")
+                    || strstr (qlow, "hey") || strstr (qlow, "bonsoir")))
+                  {
+                    if (strstr (clow, "\"kind\": \"chat\"")
+                        || strstr (clow, "\"kind\":\"chat\"")
+                        || strstr (clow, "\"kind\": \"chat-fr\"")
+                        || strstr (clow, "\"kind\":\"chat-fr\"")
+                        || strstr (clow, "\ngpt:"))
+                        sc += 10.0;   /* strong boost for greetings */
+                  }
+                /* P0-3 tie-break: >= keeps the last (most recent) on ties */
+                if (sc >= best && sc > 0)
                   {
                     best = sc;
                     memcpy (bestline, line, llen + 1);
