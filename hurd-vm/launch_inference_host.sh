@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
 #
@@ -6,6 +6,8 @@
 # launch_inference.py: instead of mounting Hurd translators with
 # settrans, it serves the same nodes as file pairs pumped by the
 # portable binaries, then execs the `inference` client.
+# NOTE: bash shebang required — `read -e` (readline arrows) is bash-only;
+# under dash (#!/bin/sh) it fails with "Illegal option -e".
 #
 # Usage:
 #   sh launch_inference_host.sh                 # interactive client
@@ -283,7 +285,14 @@ printf '%s\n' "$(gnuai_prompt)"
 gnuai_sep
 printf '> '
 # read -e: readline editing (up/down arrows recall shell-side history too)
-while IFS= read -r -e line; do
+# read -e works under bash; under dash fall back to plain read (client-side
+# --history still gives up/down recall inside the inference client itself)
+if [ -n "${BASH_VERSION:-}" ]; then
+    READ_E="-e"
+else
+    READ_E=""
+fi
+while IFS= read -r $READ_E line; do
     run_one "$line"
     case "$line" in /quit|/exit) break;; esac
     printf '> '
