@@ -66,22 +66,31 @@ cleanup() {
     [ "$KEEP" = 1 ] && return 0
     [ -n "${PIDS:-}" ] && kill $PIDS 2>/dev/null
     if [ -n "${PGBIN:-}" ] && [ -d "$WORK/cluster" ]; then
-        "$PGBIN/pg_ctl" -D "$WORK/cluster" stop -m immediate >/dev/null 2>&1
+        ${PGAS:-} "$PGBIN/pg_ctl" -D "$WORK/cluster" stop -m immediate >/dev/null 2>&1
     fi
     [ "$KEEP" = 0 ] && rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM
 
 # --- disposable PostgreSQL cluster (free port, like e2e-env) --------
+# initdb/postgres refuse to run as root: when launched as root, run the
+# throwaway cluster as the 'postgres' OS user (sudo -u postgres) and make
+# the work dir traversable. The TCP conninfo uses trust auth anyway.
 PGBIN=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | tail -1)
 CI=""
+PGAS=""
+if [ "$(id -u)" = 0 ] && command -v sudo >/dev/null 2>&1 && id postgres >/dev/null 2>&1; then
+    PGAS="sudo -u postgres"
+    chmod 777 "$WORK" 2>/dev/null
+fi
 if [ -n "$PGBIN" ]; then
     PGPORT=$(python3 -c 'import socket
 s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
     mkdir -p "$WORK/pgsock"
-    LC_ALL=C "$PGBIN/initdb" -D "$WORK/cluster" -U gnuai -A trust --no-locale >/dev/null 2>&1 \
+    [ -n "$PGAS" ] && chmod 777 "$WORK/pgsock" 2>/dev/null
+    LC_ALL=C $PGAS "$PGBIN/initdb" -D "$WORK/cluster" -U gnuai -A trust --no-locale >/dev/null 2>&1 \
         || { echo "initdb failed" >&2; exit 1; }
-    "$PGBIN/pg_ctl" -D "$WORK/cluster" -l "$WORK/pg.log" \
+    $PGAS "$PGBIN/pg_ctl" -D "$WORK/cluster" -l "$WORK/pg.log" \
         -o "-c listen_addresses=127.0.0.1 -p $PGPORT -k $WORK/pgsock" -w start >/dev/null 2>&1 \
         || { echo "pg_ctl start failed" >&2; exit 1; }
     "$PGBIN/createdb" -h 127.0.0.1 -p "$PGPORT" -U gnuai gnuai >/dev/null 2>&1
