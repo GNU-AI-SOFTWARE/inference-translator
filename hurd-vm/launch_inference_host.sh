@@ -257,16 +257,15 @@ echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
 HISTFILE="${INFERENCE_HISTORY:-$HOME/.history}"
 CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestrate --history $HISTFILE"
 # $PS_PROMPT display per command: stats line, dashed separator, the
-# client answer, then the trailing '>' prompt — for --batch - (stdin)
-# and for the interactive loop alike.
+# client answer.  The trailing '> ' prompt is printed by the CALLER
+# (the interactive loop), not here — otherwise it doubles up.
 run_one() {
     [ -n "$1" ] || return 0          # empty line: no prompt block at all
     printf '%s\n' "$1" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
     # remet le $PS_PROMPT complet après la requête :
-    # stats fraîches + séparateur plein cadre + '> '
+    # stats fraîches + séparateur plein cadre
     printf '%s\n' "$(gnuai_prompt)"
     gnuai_sep
-    printf '> '
 }
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     shift
