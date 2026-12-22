@@ -180,10 +180,10 @@ fi
 # --- node file pairs + pumps ------------------------------------------
 : > "$WORK/db.in";        : > "$WORK/db.out"
 : > "$WORK/orchestrate.in"; : > "$WORK/orchestrate.out"
-( tail -f "$WORK/db.in" | "$DB_BIN" --conninfo "$CI" >> "$WORK/db.out" 2>/dev/null ) 9>&- & PIDS="$PIDS $!"
+( tail -f "$WORK/db.in" | "$DB_BIN" --conninfo "$CI" >> "$WORK/db.out" 2>/dev/null ) & PIDS="$PIDS $!"
 ( tail -f "$WORK/orchestrate.in" | "$ORC_BIN" --no-mount \
     --instances "dir:$WORK/llms" --nodes 4 --fleet 32 --min-instances 4 \
-    --storage "$STORAGE" ${CI:+--conninfo "$CI"} >> "$WORK/orchestrate.out" 2>/dev/null ) 9>&- & PIDS="$PIDS $!"
+    --storage "$STORAGE" ${CI:+--conninfo "$CI"} >> "$WORK/orchestrate.out" 2>/dev/null ) & PIDS="$PIDS $!"
 
 # scripted llm instances (canned neuron answer)
 printf 'Output:\n[0]: 0.5\n[1]: 0.5\nLLM generation (last):\n  reponse stub\n' > "$WORK/answer.txt"
@@ -196,7 +196,7 @@ while [ $i -le 32 ]; do
         lines=$(wc -l < "$in" 2>/dev/null | tr -d ' '); [ -z "$lines" ] && lines=0
         if [ "$lines" -gt "$n" ]; then n=$lines; cp "$WORK/answer.txt" "$out"; fi
         sleep 0.05
-      done ) 9>&- & PIDS="$PIDS $!"
+      done ) & PIDS="$PIDS $!"
     i=$((i + 1))
 done
 
