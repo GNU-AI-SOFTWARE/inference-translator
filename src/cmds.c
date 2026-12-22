@@ -1586,6 +1586,8 @@ cmd_reply (const char *arg)
         abuf[al] = '\0';
         printf ("  💬 réponse (ancrée sur %s) :\n",
                 url[0] != '\0' ? url : "cache local");
+        /* séparateur de 100 tirets entre l'étiquette et la réponse */
+        printf ("  ----------------------------------------------------------------------------------------------------\n");
         if (strstr (abuf, "def ") || strstr (abuf, "import ")
             || strstr (abuf, "class ") || strstr (abuf, "```"))
           {
