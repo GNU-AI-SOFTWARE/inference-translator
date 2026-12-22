@@ -1818,6 +1818,34 @@ note_last_reply (const char *prompt, const char *response,
 
 static void format_prose (const char *text);
 
+/* unescape_json — décode les séquences d'échappement usuelles d'une chaîne
+ * JSON (\n \t \" \\) in-place ; tolère les « \n » littéraux des records HF. */
+static void
+unescape_json (char *s)
+{
+    char *w = s;
+    for (const char *r = s; *r != '\0'; r++)
+      {
+        if (*r == '\\' && r[1] != '\0')
+          {
+            r++;
+            switch (*r)
+              {
+                case 'n': *w++ = '\n'; break;
+                case 't': *w++ = '\t'; break;
+                case 'r': *w++ = '\r'; break;
+                case '"': *w++ = '"'; break;
+                case '\\': *w++ = '\\'; break;
+                case '/': *w++ = '/'; break;
+                default: *w++ = '\\'; *w++ = *r; break;
+              }
+          }
+        else
+            *w++ = *r;
+      }
+    *w = '\0';
+}
+
 void
 cmd_reply (const char *arg)
 {
@@ -1977,6 +2005,8 @@ cmd_reply (const char *arg)
                 && inf_json_str_field (abuf, "response", corps,
                                       sizeof corps) != 0)
                 snprintf (corps, sizeof corps, "%s", abuf);
+            unescape_json (titre);
+            unescape_json (corps);
             format_prose (corps);
           }
         else
@@ -2019,6 +2049,8 @@ cmd_reply (const char *arg)
                 && inf_json_str_field (text, "RESPONSE", corps,
                                       sizeof corps) != 0)
                 snprintf (corps, sizeof corps, "%s", text);
+            unescape_json (titre);
+            unescape_json (corps);
             if (titre[0] != '\0')
                 printf ("  # %s\n\n", titre);
             format_prose (corps);
