@@ -2050,7 +2050,30 @@ cmd_reply (const char *arg)
                                       sizeof corps) != 0
                 && inf_json_str_field (text, "RESPONSE", corps,
                                       sizeof corps) != 0)
-                snprintf (corps, sizeof corps, "%s", text);
+              {
+                /* repli : extraction textuelle si le JSON est malformé */
+                const char *k = strstr (text, "\"RESPONSE\": \"");
+                if (k == NULL)
+                    k = strstr (text, "\"response\": \"");
+                if (k == NULL)
+                    k = strstr (text, "\"output\": \"");
+                if (k != NULL)
+                  {
+                    k += strlen ("\"RESPONSE\": \"");
+                    if (k[-1] == 't' || k[-1] == 'e')  /* "response"/"output" */
+                        k = strchr (k - 1, ':') + 3;
+                    size_t n = 0;
+                    while (k[n] != '\0' && !(k[n] == '"' && k[n+1] == '}')
+                           && n + 1 < sizeof corps)
+                      {
+                        corps[n] = k[n];
+                        n++;
+                      }
+                    corps[n] = '\0';
+                  }
+                else
+                    snprintf (corps, sizeof corps, "%s", text);
+              }
             unescape_json (titre);
             unescape_json (titre);
             unescape_json (corps);
