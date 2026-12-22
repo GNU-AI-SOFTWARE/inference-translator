@@ -70,6 +70,52 @@ time_t g_start;                          /* client session start (uptime) */
 
 char g_buf[INF_PROMPT_MAX];      /* prompt being composed */
 size_t g_blen;
+char g_draft_path[4096] = "";     /* brouillon persistant du buffer */
+
+/* Charge le brouillon dans g_buf (si le buffer est vide) : permet de
+ * transférer le texte saisi dans /editor d'un processus client à
+ * l'autre (mode hôte one-shot), puis à /submit. */
+void
+inf_draft_load (void)
+{
+    if (g_blen > 0)
+        return;
+    const char *p = getenv ("INFERENCE_DRAFT");
+    if (p != NULL && p[0] != '\0')
+        snprintf (g_draft_path, sizeof g_draft_path, "%s", p);
+    else
+      {
+        const char *home = getenv ("HOME");
+        if (home != NULL && home[0] != '\0')
+            snprintf (g_draft_path, sizeof g_draft_path,
+                      "%s/.inference-draft", home);
+        else
+            snprintf (g_draft_path, sizeof g_draft_path, ".inference-draft");
+      }
+    int fd = open (g_draft_path, O_RDONLY);
+    if (fd < 0)
+        return;
+    ssize_t n = read (fd, g_buf, INF_PROMPT_MAX - 1);
+    close (fd);
+    if (n < 0)
+        n = 0;
+    g_blen = (size_t) n;
+    g_buf[g_blen] = '\0';
+}
+
+/* Sauvegarde le buffer courant comme brouillon à la sortie du process. */
+void
+inf_draft_save_atexit (void)
+{
+    if (g_draft_path[0] == '\0')
+        return;
+    int fd = open (g_draft_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0)
+        return;
+    if (g_blen > 0)
+        (void) write (fd, g_buf, g_blen);
+    close (fd);
+}
 /* input drained before the raw switch, served first by read_line */
 char g_in_stash[4096];
 size_t g_in_stash_len;
@@ -540,6 +586,12 @@ main (int argc, char **argv)
             return 2;
           }
       }
+
+    /* Brouillon persistant du buffer : reprendre le texte laissé par une
+     * invocation précédente (ex. texte saisi dans /editor en mode hôte
+     * one-shot, à soumettre ensuite par /submit). */
+    inf_draft_load ();
+    atexit (inf_draft_save_atexit);
 
     /* --batch: no TTY needed; read command lines from FILE ("-" = stdin)
        and dispatch them, for scripted ingestion (/entrainement lists). */

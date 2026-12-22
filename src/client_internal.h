@@ -25,6 +25,14 @@ extern size_t g_hpos;
 extern time_t g_start;
 extern char g_buf[INF_PROMPT_MAX];
 extern size_t g_blen;
+extern char g_draft_path[4096];
+
+/* Brouillon persistant du buffer de prompt ($INFERENCE_DRAFT ou
+ * ~/.inference-draft) : chargé au démarrage, sauvegardé à la sortie.
+ * Indispensable en mode hôte one-shot (un processus client par ligne)
+ * pour que le texte saisi dans /editor soit repris par /submit. */
+void inf_draft_load (void);
+void inf_draft_save_atexit (void);
 
 /* client.c (REPL / process) */
 void restore_tio (void);
