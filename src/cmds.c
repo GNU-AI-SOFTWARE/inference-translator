@@ -1963,8 +1963,24 @@ cmd_reply (const char *arg)
             reindent_code (abuf, indented, sizeof indented);
             printf ("  %s\n", indented);
           }
+        else if (abuf[0] == '{')
+          {
+            /* JSON d'entraînement : titre + corps formaté en paragraphes */
+            char titre[512] = "", corps[2001];
+            if (inf_json_str_field (abuf, "instruction", titre,
+                                    sizeof titre) == 0
+                || inf_json_str_field (abuf, "INSTRUCTION", titre,
+                                      sizeof titre) == 0)
+                if (titre[0] != '\0')
+                    printf ("  # %s\n\n", titre);
+            if (inf_json_str_field (abuf, "output", corps, sizeof corps) != 0
+                && inf_json_str_field (abuf, "response", corps,
+                                      sizeof corps) != 0)
+                snprintf (corps, sizeof corps, "%s", abuf);
+            format_prose (corps);
+          }
         else
-          printf ("  %s\n", abuf);
+          format_prose (abuf);
         note_last_reply (query, abuf, url);
         return;
       }
