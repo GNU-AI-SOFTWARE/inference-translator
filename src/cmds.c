@@ -2003,8 +2003,34 @@ cmd_reply (const char *arg)
                     printf ("  # %s\n\n", titre);
             if (inf_json_str_field (abuf, "output", corps, sizeof corps) != 0
                 && inf_json_str_field (abuf, "response", corps,
+                                      sizeof corps) != 0
+                && inf_json_str_field (abuf, "RESPONSE", corps,
                                       sizeof corps) != 0)
-                snprintf (corps, sizeof corps, "%s", abuf);
+              {
+                static const char *keys[] =
+                  { "\"RESPONSE\": \"", "\"response\": \"", "\"output\": \"" };
+                const char *k = NULL;
+                size_t klen = 0;
+                for (int i = 0; i < 3 && k == NULL; i++)
+                  {
+                    k = strstr (abuf, keys[i]);
+                    klen = strlen (keys[i]);
+                  }
+                if (k != NULL)
+                  {
+                    k += klen;
+                    size_t n = 0;
+                    while (k[n] != '\0' && !(k[n] == '"' && k[n+1] == '}')
+                           && n + 1 < sizeof corps)
+                      {
+                        corps[n] = k[n];
+                        n++;
+                      }
+                    corps[n] = '\0';
+                  }
+                else
+                    snprintf (corps, sizeof corps, "%s", abuf);
+              }
             unescape_json (titre);
             unescape_json (titre);
             unescape_json (corps);
