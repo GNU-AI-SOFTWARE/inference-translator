@@ -1816,6 +1816,8 @@ note_last_reply (const char *prompt, const char *response,
               source != NULL ? source : "");
 }
 
+static void format_prose (const char *text);
+
 void
 cmd_reply (const char *arg)
 {
@@ -1985,33 +1987,73 @@ cmd_reply (const char *arg)
         snprintf (text, sizeof text, "%s", reply);
         decode_training_text (text, sizeof text);
         note_last_reply (query, text, url);
-        size_t rl = strlen (text);
-        if (rl > 2000)
-            rl = 2000;
         if (text[0] == '{' || text[0] == '[')
           {
-            char hl[8192];
-            inf_json_highlight (hl, sizeof hl, text, inf_client_color ());
-            printf ("  %s%s\n", hl, rl < strlen (text) ? "…" : "");
+            /* JSON d'entraînement (instruction/output...) : titre =
+               instruction, corps = output/response, paragraphes wrappés. */
+            char titre[512] = "", corps[262144];
+            int have = inf_json_str_field (text, "instruction", titre,
+                                           sizeof titre);
+            if (have != 0)
+                have = inf_json_str_field (text, "INSTRUCTION", titre,
+                                           sizeof titre);
+            if (inf_json_str_field (text, "output", corps, sizeof corps) != 0
+                && inf_json_str_field (text, "response", corps,
+                                      sizeof corps) != 0
+                && inf_json_str_field (text, "RESPONSE", corps,
+                                      sizeof corps) != 0)
+                snprintf (corps, sizeof corps, "%s", text);
+            if (titre[0] != '\0')
+                printf ("  # %s\n\n", titre);
+            format_prose (corps);
           }
         else
           {
-            const char *p = text;
-            printf ("  ");
-            while (*p != '\0' && (size_t) (p - text) < rl)
-              {
-                if (*p == '\n')
-                  {
-                    putchar ('\n');
-                    printf ("  ");
-                  }
-                else
-                  putchar (*p);
-                p++;
-              }
-            printf ("%s\n", rl < strlen (text) ? "…" : "");
+            format_prose (text);
           }
+        return;
       }
+    printf ("  aucune donnée d'entraînement ne répond à « %s »\n", query);
+}
+
+/* format_prose — affiche un texte en paragraphes : lignes vides = saut de
+ * paragraphe, retour à la ligne dans ~100 colonnes, 2 espaces d'indent. */
+static void
+format_prose (const char *text)
+{
+    const char *p = text;
+    int col = 2;
+    printf ("  ");
+    while (*p != '\0')
+      {
+        if (*p == '\n')
+          {
+            if (p[1] == '\n' || p[1] == '\r')
+              {
+                printf ("\n\n  ");
+                col = 2;
+                while (*p == '\n' || *p == '\r')
+                    p++;
+                continue;
+              }
+            printf ("\n  ");
+            col = 2;
+            p++;
+            continue;
+          }
+        if (col >= 100 && (*p == ' ' || *p == '\t'))
+          {
+            printf ("\n  ");
+            col = 2;
+            while (*p == ' ' || *p == '\t')
+                p++;
+            continue;
+          }
+        putchar (*p);
+        col++;
+        p++;
+      }
+    printf ("\n");
 }
 
 /* --- /good /bad: rate the last /reply (phase B4) ----------------------- */
