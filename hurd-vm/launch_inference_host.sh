@@ -243,7 +243,11 @@ echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
 # --- run the client ----------------------------------------------------
 # --batch: one shot.  Interactive: a shell loop so $PS_PROMPT (stats +
 # neuron dots) is displayed before each command.
-CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestrate"
+# --history: shared persistent history file so each batch invocation
+# reloads prior commands (fix: history was lost between run_one calls
+# because each line spawned a fresh `inference --batch -` process).
+HISTFILE="${INFERENCE_HISTORY:-$HOME/.history}"
+CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestrate --history $HISTFILE"
 # $PS_PROMPT display per command: stats line, dashed separator, the
 # client answer, then the trailing '>' prompt — for --batch - (stdin)
 # and for the interactive loop alike.
@@ -278,7 +282,9 @@ fi
 printf '%s\n' "$(gnuai_prompt)"
 gnuai_sep
 printf '> '
-while IFS= read -r line; do
+# read -e: readline editing (up/down arrows recall shell-side history too)
+while IFS= read -r -e line; do
     run_one "$line"
     case "$line" in /quit|/exit) break;; esac
+    printf '> '
 done

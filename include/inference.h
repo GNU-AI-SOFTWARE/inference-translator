@@ -72,6 +72,7 @@ const char *inf_status_name (enum inf_status status);
 
 /* Maximum raw prompt stored by the /inference node. */
 #define INF_PROMPT_MAX 8192
+#define INF_HIST_LINE_MAX 4096
 
 /* Bound of the rendered type 1 request JSON; inf_request_to_json ()
  * writes into a caller-provided buffer of at least this size.  Worst

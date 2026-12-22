@@ -5,6 +5,9 @@
  * client-core.c -- Pure, testable core of the phase 2 `inference`
  * client (SPEC.md section 12): editor resolution, slash command
  * parsing, narration formatting, NO_COLOR handling.  No TTY, no I/O:
+#ifndef _GNU_SOURCE
+# define _GNU_SOURCE 1
+#endif
  * the unit tests drive this directly.
  */
 
@@ -128,10 +131,39 @@ inf_history_append (const char *path, const char *line)
 {
     if (path == NULL || line == NULL)
         return -1;
+    /* Skip empty lines and consecutive duplicates (HISTCONTROL=ignoredups):
+     * read the last line of the file to compare — avoids unbounded growth
+     * and keeps the on-disk file in sync with the in-memory dedup. */
+    size_t l = strlen (line);
+    while (l > 0 && (line[l - 1] == ' ' || line[l - 1] == '\t'
+                     || line[l - 1] == '\r' || line[l - 1] == '\n'))
+        l--;
+    if (l == 0)
+        return 0;                       /* nothing to append */
+    {
+        FILE *f = fopen (path, "r");
+        if (f != NULL)
+          {
+            /* read the last non-empty line */
+            char last[INF_HIST_LINE_MAX + 1];
+            char cur[INF_HIST_LINE_MAX + 1];
+            last[0] = '\0';
+            while (fgets (cur, sizeof cur, f) != NULL)
+              {
+                size_t cl = strlen (cur);
+                while (cl > 0 && (cur[cl-1] == '\n' || cur[cl-1] == '\r'))
+                    cur[--cl] = '\0';
+                if (cl > 0)
+                    snprintf (last, sizeof last, "%s", cur);
+              }
+            fclose (f);
+            if (last[0] != '\0' && strcmp (last, line) == 0)
+                return 0;               /* same as last line: skip */
+          }
+      }
     int fd = open (path, O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (fd < 0)
         return -1;
-    size_t l = strlen (line);
     int rc = 0;
     if (write (fd, line, l) != (ssize_t) l
         || write (fd, "\n", 1) != 1)

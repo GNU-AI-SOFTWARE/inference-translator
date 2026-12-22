@@ -57,6 +57,20 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+# readline: persistent command history for the REPL (↑/↓ recall, Ctrl-R search)
+try:
+    import readline
+    HISTFILE = os.path.expanduser("~/.gnuai_inference_history")
+    try:
+        readline.read_history_file(HISTFILE)
+    except (FileNotFoundError, OSError):
+        pass
+    readline.set_history_length(1000)
+    import atexit
+    atexit.register(lambda: readline.write_history_file(HISTFILE))
+except ImportError:
+    readline = None  # non-interactive (Hurd serial console, pipes)
+
 
 DRY = False
 
@@ -554,6 +568,17 @@ def repl(mount_point):
         if line.strip() in ("/quit", "/q", "exit", "quit"):
             break
         if not line.strip():
+            continue
+        # Save to readline history (persisted to HISTFILE on exit)
+        if readline is not None and line.strip() not in ("/quit", "/q", "exit", "quit"):
+            readline.add_history(line)
+        if line.strip() == "/history":
+            if readline is not None:
+                n = readline.get_current_history_length()
+                for i in range(1, n + 1):
+                    print(f"  {i:4d}  {readline.get_history_item(i)}")
+            else:
+                print("  (readline non disponible — historique en mémoire uniquement)")
             continue
         if line.strip() == "/sigmoid":
             # Probe /llm1..16
