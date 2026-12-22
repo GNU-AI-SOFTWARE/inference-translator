@@ -525,6 +525,12 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
         # Boost code records when the query asks for code
         if wants_code and any(k in clower for k in ("def ", "```", "import ", "class ", "return ")):
             score += 5
+        # Boost records naming the SAME error class as the query
+        # (SyntaxError, IndentationError, ...) — a generic code text must
+        # not outrank a record that actually addresses the error.
+        for w in qwords:
+            if (w.endswith("error") or w.endswith("exception")) and len(w) >= 5 and w in cwords:
+                score += 8
         # Prefer records that have a gpt: answer
         if "\ngpt:" in clower:
             score += 2

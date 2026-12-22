@@ -323,6 +323,32 @@ inf_training_search (const char *ndjson, const char *query,
                         || strstr (clow, "\ngpt:"))
                         sc += 10.0;   /* strong boost for greetings */
                   }
+                /* Boost « signature d'erreur » : si la requête nomme une
+                 * classe d'erreur (SyntaxError, IndentationError, NameError,
+                 * ...), un enregistrement qui la mentionne explicitement
+                 * mérite de gagner sur un texte générique de code. */
+                {
+                    const char *s = qlow;
+                    while (*s != '\0')
+                      {
+                        while (*s != '\0' && !isalnum ((unsigned char) *s))
+                            s++;
+                        char tok[64];
+                        size_t tl = 0;
+                        while (*s != '\0' && isalnum ((unsigned char) *s)
+                               && tl < sizeof tok - 1)
+                            tok[tl++] = *s++;
+                        tok[tl] = '\0';
+                        while (*s != '\0' && isalnum ((unsigned char) *s))
+                            s++;        /* jetons trop longs ignorés */
+                        int is_err = (tl >= 5
+                                      && strcmp (tok + tl - 5, "error") == 0)
+                                     || (tl >= 9
+                                         && strcmp (tok + tl - 9, "exception") == 0);
+                        if (is_err && strstr (clow, tok) != NULL)
+                            sc += 8.0;
+                      }
+                }
                 /* P0-3 tie-break: >= keeps the last (most recent) on ties */
                 if (sc >= best && sc > 0)
                   {
