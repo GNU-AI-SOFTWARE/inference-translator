@@ -622,6 +622,7 @@ def repl(mount_point):
           "/submit, /reply QUESTION, /sigmoid, /history, /quit to exit")
     turn = 0
     buf = []            # brouillon multi-lignes, soumis par /submit
+    prev = ""           # dernier prompt : chaînage logique et évolutif
     while True:
         try:
             line = input("> ")
@@ -667,6 +668,9 @@ def repl(mount_point):
             # d'entraînement) — comme le client C phase 2.
             arg = line.strip()[7:].strip()
             prompt = arg if arg else "\n".join(buf)
+            # chaînage : reprend le prompt précédent
+            if prev:
+                prompt = prev + "\n" + prompt
             if not prompt.strip():
                 print("  rien à soumettre (buffer vide)")
                 continue
@@ -703,6 +707,7 @@ def repl(mount_point):
             if ans:
                 print(f"  💬 réponse (ancrée sur {ans['source']}, score {ans['score']}):")
                 print_answer("  ", ans["answer"])
+            prev = prompt
             buf.clear()
             continue
         if line.strip().startswith("/reply"):
@@ -743,7 +748,10 @@ def repl(mount_point):
         # as /reply <text>: probe neurons + anchored answer from training data.
         # (P0 feature 2026-12-22: /reply is the default action.)
         query = line.strip()
-        buf.append(line)        # accumulé pour un éventuel /submit ultérieur
+        if prev:                # chaînage : reprend le prompt précédent
+            query = prev + "\n" + query
+        prev = query
+        buf = [query]           # buffer courant = prompt chaîné, pour /submit
         vec = text_to_vector(query, 10)
         incmd = "input " + ",".join(f"{v:.6f}" for v in vec) + "\n"
         llm = None

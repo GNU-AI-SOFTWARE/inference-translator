@@ -1302,6 +1302,10 @@ cmd_submit (void)
     if (g_blen > 0)
         cmd_reply (g_buf);
 
+    /* chaînage : le prompt soumis devient le précédent */
+    if (g_blen > 0)
+        inf_prev_set (g_buf);
+
     g_blen = 0;
     g_buf[0] = '\0';
 }

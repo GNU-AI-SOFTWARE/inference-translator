@@ -71,6 +71,8 @@ time_t g_start;                          /* client session start (uptime) */
 char g_buf[INF_PROMPT_MAX];      /* prompt being composed */
 size_t g_blen;
 char g_draft_path[4096] = "";     /* brouillon persistant du buffer */
+char g_prev[INF_PROMPT_MAX] = ""; /* dernier prompt (chaînage logique) */
+static char g_prev_path[4096] = "";
 
 /* Charge le brouillon dans g_buf (si le buffer est vide) : permet de
  * transférer le texte saisi dans /editor d'un processus client à
@@ -114,6 +116,50 @@ inf_draft_save_atexit (void)
         return;
     if (g_blen > 0)
         (void) write (fd, g_buf, g_blen);
+    close (fd);
+}
+
+/* Charge le dernier prompt soumis (chaînage) depuis $INFERENCE_PREV. */
+void
+inf_prev_load (void)
+{
+    const char *p = getenv ("INFERENCE_PREV");
+    if (p != NULL && p[0] != '\0')
+        snprintf (g_prev_path, sizeof g_prev_path, "%s", p);
+    else
+      {
+        const char *home = getenv ("HOME");
+        if (home != NULL && home[0] != '\0')
+            snprintf (g_prev_path, sizeof g_prev_path,
+                      "%s/.inference-prev", home);
+        else
+            snprintf (g_prev_path, sizeof g_prev_path, ".inference-prev");
+      }
+    int fd = open (g_prev_path, O_RDONLY);
+    if (fd < 0)
+        return;
+    ssize_t n = read (fd, g_prev, INF_PROMPT_MAX - 1);
+    close (fd);
+    if (n < 0)
+        n = 0;
+    g_prev[n] = '\0';
+}
+
+/* Mémorise le dernier prompt (chaînage) et le persiste immédiatement. */
+void
+inf_prev_set (const char *p)
+{
+    if (p == NULL)
+        return;
+    snprintf (g_prev, sizeof g_prev, "%s", p);
+    if (g_prev_path[0] == '\0')
+        return;
+    int fd = open (g_prev_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0)
+        return;
+    size_t n = strlen (g_prev);
+    if (n > 0)
+        (void) write (fd, g_prev, n);
     close (fd);
 }
 /* input drained before the raw switch, served first by read_line */
@@ -366,21 +412,22 @@ handle_line (const char *line, size_t llen, bool escaped)
              * of being silently buffered for /submit. */
             if (llen > 0)
               {
-                char *q = malloc (llen + 1);
-                if (q != NULL)
-                  {
-                    memcpy (q, line, llen);
-                    q[llen] = '\0';
-                    cmd_reply (q);
-                    free (q);
-                  }
-              }
-            /* also keep the old multi-line buffer for /submit */
-            if (g_blen + llen + 1 < INF_PROMPT_MAX)
-              {
-                memcpy (g_buf + g_blen, line, llen);
-                g_blen += llen;
-                g_buf[g_blen++] = '\n';
+                /* Chaînage logique et évolutif : le nouveau prompt
+                 * reprend le précédent, le processus continue là où il
+                 * s'était arrêté. */
+                char combined[INF_PROMPT_MAX];
+                if (g_prev[0] != '\0')
+                    snprintf (combined, sizeof combined, "%s\n%s", g_prev, line);
+                else
+                    snprintf (combined, sizeof combined, "%s", line);
+                cmd_reply (combined);
+                inf_prev_set (combined);
+                /* le buffer courant devient le prompt chaîné */
+                size_t cn = strlen (combined);
+                if (cn >= INF_PROMPT_MAX)
+                    cn = INF_PROMPT_MAX - 1;
+                memcpy (g_buf, combined, cn);
+                g_blen = cn;
                 g_buf[g_blen] = '\0';
               }
             return;
@@ -592,6 +639,7 @@ main (int argc, char **argv)
      * one-shot, à soumettre ensuite par /submit). */
     inf_draft_load ();
     atexit (inf_draft_save_atexit);
+    inf_prev_load ();
 
     /* --batch: no TTY needed; read command lines from FILE ("-" = stdin)
        and dispatch them, for scripted ingestion (/entrainement lists). */

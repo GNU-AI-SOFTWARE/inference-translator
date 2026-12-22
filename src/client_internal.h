@@ -26,6 +26,7 @@ extern time_t g_start;
 extern char g_buf[INF_PROMPT_MAX];
 extern size_t g_blen;
 extern char g_draft_path[4096];
+extern char g_prev[INF_PROMPT_MAX];
 
 /* Brouillon persistant du buffer de prompt ($INFERENCE_DRAFT ou
  * ~/.inference-draft) : chargé au démarrage, sauvegardé à la sortie.
@@ -33,6 +34,12 @@ extern char g_draft_path[4096];
  * pour que le texte saisi dans /editor soit repris par /submit. */
 void inf_draft_load (void);
 void inf_draft_save_atexit (void);
+
+/* Chaînage logique des prompts : g_prev = dernier prompt soumis/répondu,
+ * persisté dans $INFERENCE_PREV (~/.inference-prev) pour survivre aux
+ * processus one-shot.  Chaque nouveau prompt reprend le précédent. */
+void inf_prev_load (void);
+void inf_prev_set (const char *p);
 
 /* client.c (REPL / process) */
 void restore_tio (void);
