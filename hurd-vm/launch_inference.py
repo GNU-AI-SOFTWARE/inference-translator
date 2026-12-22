@@ -619,8 +619,9 @@ def repl(mount_point):
     vector, read neuron output + text answer).
     """
     print("inference REPL (fallback): type a prompt (= /reply PROMPT, default), "
-          "/reply QUESTION, /sigmoid, /history, /quit to exit")
+          "/submit, /reply QUESTION, /sigmoid, /history, /quit to exit")
     turn = 0
+    buf = []            # brouillon multi-lignes, soumis par /submit
     while True:
         try:
             line = input("> ")
@@ -660,6 +661,50 @@ def repl(mount_point):
             if not found:
                 print("  aucun neurone monté (/llm1..N illisibles)")
             continue
+        if line.strip() == "/submit" or line.strip().startswith("/submit "):
+            # /submit [texte] : écrit le prompt dans <mount>/prompt, lit
+            # request + status, puis affiche la réponse ancrée (cache
+            # d'entraînement) — comme le client C phase 2.
+            arg = line.strip()[7:].strip()
+            prompt = arg if arg else "\n".join(buf)
+            if not prompt.strip():
+                print("  rien à soumettre (buffer vide)")
+                continue
+            with open(os.path.join(mount_point, "prompt"), "w") as f:
+                f.write(prompt + "\n")
+            before = ""
+            try:
+                with open(os.path.join(mount_point, "status")) as f:
+                    before = f.read().strip()
+            except OSError:
+                pass
+            for _ in range(100):            # poll status ~10 s max
+                try:
+                    with open(os.path.join(mount_point, "status")) as f:
+                        st = f.read().strip()
+                    if st and st != before:
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.1)
+            try:
+                with open(os.path.join(mount_point, "request")) as f:
+                    req = f.read().strip()
+                if req:
+                    print(f"  request: {req}")
+            except OSError:
+                pass
+            try:
+                with open(os.path.join(mount_point, "status")) as f:
+                    print(f"  status: {f.read().strip()}")
+            except OSError:
+                pass
+            ans = db_search_answer(prompt)
+            if ans:
+                print(f"  💬 réponse (ancrée sur {ans['source']}, score {ans['score']}):")
+                print_answer("  ", ans["answer"])
+            buf.clear()
+            continue
         if line.strip().startswith("/reply"):
             query = line.strip()[6:].strip()
             if not query:
@@ -698,6 +743,7 @@ def repl(mount_point):
         # as /reply <text>: probe neurons + anchored answer from training data.
         # (P0 feature 2026-12-22: /reply is the default action.)
         query = line.strip()
+        buf.append(line)        # accumulé pour un éventuel /submit ultérieur
         vec = text_to_vector(query, 10)
         incmd = "input " + ",".join(f"{v:.6f}" for v in vec) + "\n"
         llm = None
