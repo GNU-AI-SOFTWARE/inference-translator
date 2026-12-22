@@ -325,7 +325,7 @@ dns_ensure_host (const char *url)
     char q[300];
     char cmd[600];
     shell_quote (q, sizeof q, host);
-    snprintf (cmd, sizeof cmd, "getent hosts %s 2>/dev/null | head -1", q);
+    snprintf (cmd, sizeof cmd, "getent ahostsv4 %s 2>/dev/null | head -1", q);
     FILE *f = popen (cmd, "r");
     if (f == NULL)
         return;
@@ -418,7 +418,7 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
         snprintf (tmp, sizeof tmp, "/tmp/gnuai-fetch-%ld", (long) getpid ());
         snprintf (code, sizeof code, "%s.code", tmp);
         snprintf (cmd, sizeof cmd,
-                  "curl -sL --max-time 120 -o %s -w '%%{http_code}' %s > %s 2>/dev/null",
+                  "curl -4 -sL --max-time 120 -o %s -w '%%{http_code}' %s > %s 2>/dev/null",
                   tmp, q, code);
         printf ("\xe2\x86\x92 fetch %s (curl, mode h\xc3\xb4te)\n", url);
         if (system (cmd) != 0)
@@ -438,7 +438,7 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
         if (headers != NULL && hsz > 0)
           {
             snprintf (cmd, sizeof cmd,
-                      "curl -sIL --max-time 60 %s 2>/dev/null", q);
+                      "curl -4 -sIL --max-time 60 %s 2>/dev/null", q);
             FILE *hp = popen (cmd, "r");
             if (hp != NULL)
               {
