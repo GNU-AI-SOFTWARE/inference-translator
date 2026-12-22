@@ -37,8 +37,16 @@ while [ $# -gt 0 ]; do
 done
 
 # --- singleton: only one launch_inference_host.sh at a time ------------
-LOCK=/tmp/gnuai-host.launch.lock
-exec 9>"$LOCK"
+# Lock in a world-writable dir with permissive mode so that both a normal
+# user and root (possibly uid-squashed in a namespace) can take it.
+# /run/lock is 1777; /tmp is sticky but the file is created 0666 (umask 000).
+LOCK=${GNUAI_LAUNCH_LOCK:-/run/lock/gnuai-host.launch.lock}
+if ! (umask 000; exec 9>>"$LOCK") 2>/dev/null; then
+    LOCK=/tmp/gnuai-host.launch.lock
+    (umask 000; exec 9>>"$LOCK") 2>/dev/null || LOCK="${TMPDIR:-/tmp}/gnuai-host.$(id -u).launch.lock"
+fi
+exec 9>>"$LOCK" || { echo "launch_inference_host.sh: cannot create lock $LOCK" >&2; exit 1; }
+chmod 666 "$LOCK" 2>/dev/null
 if ! flock -n 9; then
     echo "launch_inference_host.sh: already running (lock $LOCK)" >&2
     exit 1
