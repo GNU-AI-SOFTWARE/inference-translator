@@ -537,6 +537,20 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
         best.append((score, url, content))
     if not best:
         return None
+    # Garde « signature d'erreur » : si la requête nomme une classe d'erreur
+    # (SyntaxError, ...), un record qui ne la mentionne ni ne partage
+    # plusieurs mots du message ne doit pas gagner (réponse hors sujet).
+    err_classes = [w for w in qwords
+                   if (w.endswith("error") or w.endswith("exception"))
+                   and len(w) >= 5]
+    if err_classes:
+        best.sort(key=lambda x: -x[0])
+        _, url, content = best[0]
+        clower = content.lower()
+        cwords = set(w.lower().strip(".,;:!?()[]{}'\"") for w in content.split())
+        if not any(c in cwords for c in err_classes):
+            return None
+        return {"source": url, "score": best[0][0], "answer": content}
     best.sort(key=lambda x: -x[0])
     # Extract the answer: after the LAST "gpt:" marker
     _, url, content = best[0]

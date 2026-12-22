@@ -242,6 +242,80 @@ training_score_idf (const char *content, char words[][64], size_t nw,
     return score;
 }
 
+/* Extrait la signature d'erreur de la requête (en minuscules) :
+ * errclass = premier jeton finissant par "error"/"exception" ;
+ * errline = la ligne de LOW contenant ce jeton (le message d'erreur).
+ * Retourne true si une classe d'erreur est trouvée. */
+static bool
+extract_error_signature (const char *low, char *errclass, size_t ccap,
+                         char *errline, size_t lcap)
+{
+    const char *s = low;
+    while (*s != '\0')
+      {
+        while (*s != '\0' && !isalnum ((unsigned char) *s))
+            s++;
+        char tok[64];
+        size_t tl = 0;
+        while (*s != '\0' && isalnum ((unsigned char) *s) && tl < sizeof tok - 1)
+            tok[tl++] = *s++;
+        tok[tl] = '\0';
+        while (*s != '\0' && isalnum ((unsigned char) *s))
+            s++;
+        bool is_err = (tl >= 5 && strcmp (tok + tl - 5, "error") == 0)
+                      || (tl >= 9 && strcmp (tok + tl - 9, "exception") == 0);
+        if (is_err)
+          {
+            snprintf (errclass, ccap, "%s", tok);
+            /* ligne contenant le jeton : recule au '\n' précédent */
+            const char *hit = strstr (low, tok);
+            const char *ls = hit != NULL ? hit : low;
+            while (ls > low && ls[-1] != '\n')
+                ls--;
+            const char *le = strchr (ls, '\n');
+            size_t ln = le != NULL ? (size_t) (le - ls) : strlen (ls);
+            if (ln >= lcap)
+                ln = lcap - 1;
+            memcpy (errline, ls, ln);
+            errline[ln] = '\0';
+            return true;
+          }
+      }
+    return false;
+}
+
+/* Compte les mots distinctifs (len >= 4, hors stopwords) de ERRINE
+ * présents dans CLOW. */
+static int
+error_word_hits (const char *errline, const char *clow)
+{
+    static const char *stop[] = { "file", "line", "error", "none",
+                                   "with", "from", "that", "this", NULL };
+    int hits = 0;
+    const char *s = errline;
+    while (*s != '\0')
+      {
+        while (*s != '\0' && !isalnum ((unsigned char) *s))
+            s++;
+        char w[64];
+        size_t wl = 0;
+        while (*s != '\0' && isalnum ((unsigned char) *s) && wl < sizeof w - 1)
+            w[wl++] = *s++;
+        w[wl] = '\0';
+        while (*s != '\0' && isalnum ((unsigned char) *s))
+            s++;
+        if (wl < 4)
+            continue;
+        bool is_stop = false;
+        for (int i = 0; stop[i] != NULL; i++)
+            if (strcmp (w, stop[i]) == 0)
+                { is_stop = true; break; }
+        if (!is_stop && strstr (clow, w) != NULL)
+            hits++;
+      }
+    return hits;
+}
+
 size_t
 inf_training_search (const char *ndjson, const char *query,
                      char *out, size_t outsz)
@@ -258,6 +332,19 @@ inf_training_search (const char *ndjson, const char *query,
     size_t df[QWORDS_MAX] = { 0 };
     size_t nrec = count_df (ndjson, words, nw, df);
     double best = 0;
+    int best_err_rel = 0;       /* pertinence erreur du meilleur record */
+    /* Signature d'erreur de la requête : si elle nomme une erreur, le
+     * contexte (/editor) doit piloter la réponse — on ne retiendra un
+     * record que s'il partage cette signature. */
+    char errclass[64] = "";
+    char errline[512] = "";
+    char qlow_big[262144];
+    snprintf (qlow_big, sizeof qlow_big, "%s", query);
+    for (char *c = qlow_big; *c; c++)
+        *c = (char) tolower ((unsigned char) *c);
+    bool has_err = extract_error_signature (qlow_big, errclass,
+                                            sizeof errclass,
+                                            errline, sizeof errline);
     char bestline[300000];
     bestline[0] = '\0';
     const char *p = ndjson;
@@ -323,36 +410,28 @@ inf_training_search (const char *ndjson, const char *query,
                         || strstr (clow, "\ngpt:"))
                         sc += 10.0;   /* strong boost for greetings */
                   }
-                /* Boost « signature d'erreur » : si la requête nomme une
-                 * classe d'erreur (SyntaxError, IndentationError, NameError,
-                 * ...), un enregistrement qui la mentionne explicitement
-                 * mérite de gagner sur un texte générique de code. */
-                {
-                    const char *s = qlow;
-                    while (*s != '\0')
-                      {
-                        while (*s != '\0' && !isalnum ((unsigned char) *s))
-                            s++;
-                        char tok[64];
-                        size_t tl = 0;
-                        while (*s != '\0' && isalnum ((unsigned char) *s)
-                               && tl < sizeof tok - 1)
-                            tok[tl++] = *s++;
-                        tok[tl] = '\0';
-                        while (*s != '\0' && isalnum ((unsigned char) *s))
-                            s++;        /* jetons trop longs ignorés */
-                        int is_err = (tl >= 5
-                                      && strcmp (tok + tl - 5, "error") == 0)
-                                     || (tl >= 9
-                                         && strcmp (tok + tl - 9, "exception") == 0);
-                        if (is_err && strstr (clow, tok) != NULL)
-                            sc += 8.0;
-                      }
-                }
+                /* Pertinence erreur : si la requête nomme une classe
+                 * d'erreur, le record doit partager la signature (classe
+                 * nommée + mots du message d'erreur) pour être éligible. */
+                int err_rel = 0;
+                if (has_err)
+                  {
+                    bool has_class = strstr (clow, errclass) != NULL;
+                    if (has_class)
+                        err_rel += 3;   /* la classe nommée pèse lourd */
+                    err_rel += error_word_hits (errline, clow);
+                    if (has_class)
+                        sc += 40.0;     /* signature d'erreur partagée */
+                    else if (err_rel >= 4)
+                        sc += 12.0;
+                    else if (err_rel > 0)
+                        sc += 2.0 * err_rel;
+                  }
                 /* P0-3 tie-break: >= keeps the last (most recent) on ties */
                 if (sc >= best && sc > 0)
                   {
                     best = sc;
+                    best_err_rel = err_rel;
                     memcpy (bestline, line, llen + 1);
                   }
               }
@@ -360,6 +439,12 @@ inf_training_search (const char *ndjson, const char *query,
         p = eol != NULL ? eol + 1 : p + llen;
       }
     if (best == 0)
+        return 0;
+    /* La requête nomme une erreur mais aucun record ne partage sa
+     * signature (classe nommée ou plusieurs mots du message) : mieux vaut
+     * « aucune correspondance » qu'une réponse générique hors sujet
+     * (ex. record Anaconda pour une SyntaxError ligne 29). */
+    if (has_err && best_err_rel < 3)
         return 0;
     size_t l = strlen (bestline);
     if (l >= outsz)
