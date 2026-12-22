@@ -593,7 +593,11 @@ def format_answer(text):
     code_like = re.findall(
         r"^(?:def |class |import |from |if __name__|@|\S.* = \{|\S.* = \[)",
         text, re.M)
+    mot_cle = ("def ", "class ", "import ", "from ", "if ", "elif ",
+               "else:", "for ", "while ", "return ", "try:", "with ",
+               "@", "print(", "#")
     looks_code = (text.lstrip().startswith(('"""', "'''"))
+                  or (non_vides and non_vides[0].strip().startswith(mot_cle))
                   or (non_vides and len(code_like) >= max(2, len(non_vides) // 2)))
     if looks_code:
         return _reindent_code(text)

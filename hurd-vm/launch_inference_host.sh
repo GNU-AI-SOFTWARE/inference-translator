@@ -250,6 +250,81 @@ export PS1
 echo "GNU AI host stack up: work=$WORK storage=$STORAGE" >&2
 echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
 
+# --- formatage de la réponse du client ---------------------------------
+# Réindente proprement un bloc de code (unité 4 espaces/niveau, sans
+# espaces de fin de ligne) et déplie le champ "output" d'un JSON
+# d'entraînement (comme format_answer/_reindent_code de launch_inference.py).
+format_client_output() {
+    python3 <<'PYEOF'
+import sys, re, json, textwrap
+
+def reindent(code):
+    code = textwrap.dedent(code)
+    lines = [l.rstrip() for l in code.splitlines()]
+    indents = sorted({len(l) - len(l.lstrip()) for l in lines
+                      if l.strip() and len(l) > len(l.lstrip())})
+    niveaux = {w: 4 * (i + 1) for i, w in enumerate(indents)}
+    out = []
+    for l in lines:
+        if not l.strip():
+            if out and out[-1] == "":
+                continue
+            out.append("")
+            continue
+        w = len(l) - len(l.lstrip())
+        out.append(" " * niveaux.get(w, 0) + l.strip())
+    while out and out[0] == "":
+        out.pop(0)
+    while out and out[-1] == "":
+        out.pop()
+    return "\n".join(out)
+
+CODE_KW = ("def ", "class ", "import ", "from ", "if ", "elif ", "else:",
+           "for ", "while ", "return ", "try:", "with ", "@", "print(", "#")
+
+def looks_code(t):
+    nv = [l for l in t.splitlines() if l.strip()]
+    if not nv:
+        return False
+    if t.lstrip().startswith(('"""', "'''")):
+        return True
+    if nv[0].strip().startswith(CODE_KW):
+        return True
+    cl = re.findall(r"^(?:def |class |import |from |if __name__|@|\S.* = \{|\S.* = \[)", t, re.M)
+    return len(cl) >= max(2, len(nv) // 2)
+
+lines = sys.stdin.read().splitlines()
+i = 0
+while i < len(lines):
+    l = lines[i]
+    print(l)
+    if "réponse (ancrée" in l or "💬" in l:
+        j = i + 1
+        # séparateur de tirets éventuel entre l'étiquette et la réponse
+        if j < len(lines) and lines[j].strip() and set(lines[j].strip()) == {"-"}:
+            print(lines[j])
+            j += 1
+        text = "\n".join(lines[j:])
+        stripped = text.strip()
+        if stripped.startswith("{"):
+            try:
+                obj = json.loads(stripped)
+                if isinstance(obj, dict):
+                    if obj.get("instruction"):
+                        print("  # " + str(obj["instruction"]) + "\n")
+                    text = str(obj.get("output") or obj.get("response")
+                               or obj.get("RESPONSE") or text)
+            except Exception:
+                pass
+        if looks_code(text):
+            print("  " + reindent(text).replace("\n", "\n  "))
+        else:
+            print("\n".join(("  " + b) if b.strip() else "" for b in text.splitlines()))
+        break
+    i += 1
+PYEOF
+}
+
 # --- run the client ----------------------------------------------------
 # --batch: one shot.  Interactive: a shell loop so $PS_PROMPT (stats +
 # neuron dots) is displayed before each command.
@@ -263,7 +338,7 @@ CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestra
 # (the interactive loop), not here — otherwise it doubles up.
 run_one() {
     [ -n "$1" ] || return 0          # empty line: no prompt block at all
-    printf '%s\n' "$1" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
+    printf '%s\n' "$1" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null | format_client_output
     # remet le $PS_PROMPT complet après la requête :
     # stats fraîches + séparateur plein cadre
     printf '%s\n' "$(gnuai_prompt)"
