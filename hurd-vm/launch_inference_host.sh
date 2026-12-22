@@ -87,6 +87,8 @@ cleanup() {
         ${PGAS:-} "$PGBIN/pg_ctl" -D "$WORK/cluster" stop -m immediate >/dev/null 2>&1
     fi
     [ "$KEEP" = 0 ] && rm -rf "$WORK"
+    flock -u 9 2>/dev/null
+    [ "$KEEP" = 0 ] && rm -f "$LOCK" 2>/dev/null
 }
 trap cleanup EXIT INT TERM
 
@@ -180,8 +182,8 @@ fi
 # --- node file pairs + pumps ------------------------------------------
 : > "$WORK/db.in";        : > "$WORK/db.out"
 : > "$WORK/orchestrate.in"; : > "$WORK/orchestrate.out"
-( tail -f "$WORK/db.in" | "$DB_BIN" --conninfo "$CI" >> "$WORK/db.out" 2>/dev/null ) & PIDS="$PIDS $!"
-( tail -f "$WORK/orchestrate.in" | "$ORC_BIN" --no-mount \
+( exec 9>&-; tail -f "$WORK/db.in" | "$DB_BIN" --conninfo "$CI" >> "$WORK/db.out" 2>/dev/null ) & PIDS="$PIDS $!"
+( exec 9>&-; tail -f "$WORK/orchestrate.in" | "$ORC_BIN" --no-mount \
     --instances "dir:$WORK/llms" --nodes 4 --fleet 32 --min-instances 4 \
     --storage "$STORAGE" ${CI:+--conninfo "$CI"} >> "$WORK/orchestrate.out" 2>/dev/null ) & PIDS="$PIDS $!"
 
@@ -191,7 +193,7 @@ i=1
 while [ $i -le 32 ]; do
     : > "$WORK/llms/llm$i.in"
     cp "$WORK/answer.txt" "$WORK/llms/llm$i.out"
-    ( in="$WORK/llms/llm$i.in"; out="$WORK/llms/llm$i.out"; n=0
+    ( exec 9>&-; in="$WORK/llms/llm$i.in"; out="$WORK/llms/llm$i.out"; n=0
       while :; do
         lines=$(wc -l < "$in" 2>/dev/null | tr -d ' '); [ -z "$lines" ] && lines=0
         if [ "$lines" -gt "$n" ]; then n=$lines; cp "$WORK/answer.txt" "$out"; fi
@@ -202,7 +204,7 @@ done
 
 # --- the /inference node engine (portable --root mode) -----------------
 mkdir -p "$WORK/inference"
-"$ENG_BIN" --root "$WORK/inference" >/dev/null 2>&1 9>&- & PIDS="$PIDS $!"
+exec 9>&-; "$ENG_BIN" --root "$WORK/inference" >/dev/null 2>&1 & PIDS="$PIDS $!"
 sleep 1
 
 # /reply reads the training cache: default to the full HuggingFace
