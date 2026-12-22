@@ -333,6 +333,7 @@ inf_training_search (const char *ndjson, const char *query,
     size_t nrec = count_df (ndjson, words, nw, df);
     double best = 0;
     int best_err_rel = 0;       /* pertinence erreur du meilleur record */
+    bool best_had_class = false; /* le meilleur nomme la classe d'erreur */
     /* Signature d'erreur de la requête : si elle nomme une erreur, le
      * contexte (/editor) doit piloter la réponse — on ne retiendra un
      * record que s'il partage cette signature. */
@@ -414,24 +415,29 @@ inf_training_search (const char *ndjson, const char *query,
                  * d'erreur, le record doit partager la signature (classe
                  * nommée + mots du message d'erreur) pour être éligible. */
                 int err_rel = 0;
+                bool rec_has_class = false;
                 if (has_err)
                   {
-                    bool has_class = strstr (clow, errclass) != NULL;
-                    if (has_class)
+                    rec_has_class = strstr (clow, errclass) != NULL;
+                    if (rec_has_class)
                         err_rel += 3;   /* la classe nommée pèse lourd */
                     err_rel += error_word_hits (errline, clow);
-                    if (has_class)
-                        sc += 40.0;     /* signature d'erreur partagée */
+                    /* Quand la requête nomme une erreur, la signature domine
+                     * le score IDF de base (un gros record de code contient
+                     * toujours le mot « function »...). */
+                    if (rec_has_class)
+                        sc = 1000.0 + 50.0 * err_rel + 0.001 * sc;
                     else if (err_rel >= 4)
-                        sc += 12.0;
-                    else if (err_rel > 0)
-                        sc += 2.0 * err_rel;
+                        sc = 100.0 + 10.0 * err_rel + 0.001 * sc;
+                    else
+                        sc = 0.001 * sc;   /* non pertinent : quasi nul */
                   }
                 /* P0-3 tie-break: >= keeps the last (most recent) on ties */
                 if (sc >= best && sc > 0)
                   {
                     best = sc;
                     best_err_rel = err_rel;
+                    best_had_class = rec_has_class;
                     memcpy (bestline, line, llen + 1);
                   }
               }
@@ -440,11 +446,12 @@ inf_training_search (const char *ndjson, const char *query,
       }
     if (best == 0)
         return 0;
-    /* La requête nomme une erreur mais aucun record ne partage sa
-     * signature (classe nommée ou plusieurs mots du message) : mieux vaut
-     * « aucune correspondance » qu'une réponse générique hors sujet
-     * (ex. record Anaconda pour une SyntaxError ligne 29). */
-    if (has_err && best_err_rel < 3)
+    /* La requête nomme une erreur mais aucun record ne la nomme
+     * explicitement : mieux vaut « aucune correspondance » qu'une réponse
+     * générique hors sujet (ex. record Anaconda pour une SyntaxError
+     * ligne 29).  Seuls les records contenant la classe d'erreur sont
+     * éligibles quand la requête en comporte une. */
+    if (has_err && !best_had_class)
         return 0;
     size_t l = strlen (bestline);
     if (l >= outsz)

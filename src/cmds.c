@@ -4026,11 +4026,13 @@ db_load_records (char *buf, size_t bufsz)
                 "2>/dev/null") == 0)
         snprintf (cmd, sizeof cmd,
                   "sudo -u postgres psql -d %s -tA -c \"select row_to_json(t) "
-                  "from training_data t order by id\" 2>/dev/null", dbn);
+                  "from training_data t order by id desc limit 200000\" "
+                  "2>/dev/null", dbn);
     else
         snprintf (cmd, sizeof cmd,
                   "psql -d %s -tA -c \"select row_to_json(t) from "
-                  "training_data t order by id\" 2>/dev/null", dbn);
+                  "training_data t order by id desc limit 200000\" "
+                  "2>/dev/null", dbn);
     FILE *pp = popen (cmd, "r");
     if (pp == NULL)
         return -1;
