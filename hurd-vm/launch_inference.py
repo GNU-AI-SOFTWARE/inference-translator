@@ -556,8 +556,8 @@ def repl(mount_point):
     /db training data) and /reply <question> (probe /llm1..N, send input
     vector, read neuron output + text answer).
     """
-    print("inference REPL (fallback): type a prompt, /reply QUESTION, "
-          "/sigmoid, /quit to exit")
+    print("inference REPL (fallback): type a prompt (= /reply PROMPT, default), "
+          "/reply QUESTION, /sigmoid, /history, /quit to exit")
     turn = 0
     while True:
         try:
@@ -632,27 +632,38 @@ def repl(mount_point):
                 print(f"  💬 réponse (ancrée sur {ans['source']}, score {ans['score']}, {ans['matches']} correspondances):")
                 print(f"  {ans['answer']}")
             continue
-        # Default: /submit semantics — write to /inference/prompt
+        # Default: /reply semantics — a plain prompt (no /command) is treated
+        # as /reply <text>: probe neurons + anchored answer from training data.
+        # (P0 feature 2026-12-22: /reply is the default action.)
+        query = line.strip()
+        vec = text_to_vector(query, 10)
+        incmd = "input " + ",".join(f"{v:.6f}" for v in vec) + "\n"
+        llm = None
+        for i in range(1, 17):
+            node = f"/llm{i}"
+            if os.path.exists(node):
+                try:
+                    with open(node, "r+") as f:
+                        f.write(incmd)
+                        f.flush()
+                        f.seek(0)
+                        out = f.read()
+                    if "Output:" in out:
+                        llm = node
+                        vals = [l.strip() for l in out.splitlines()
+                                if l.strip().startswith("[")]
+                        print(f"  neurone {node}: " + " ".join(vals))
+                        break
+                except OSError:
+                    pass
+        # Anchored text answer from training data (primary output)
+        ans = db_search_answer(query)
+        if ans:
+            print(f"  💬 réponse (ancrée sur {ans['source']}, score {ans['score']}):")
+            print(f"  {ans['answer']}")
+        # Also submit to /inference/prompt for the orchestrator path
         with open(os.path.join(mount_point, "prompt"), "w") as f:
             f.write(line + "\n")
-        for _ in range(50):
-            with open(os.path.join(mount_point, "status")) as f:
-                st = f.read().strip()
-            if st and st != "idle":
-                break
-            time.sleep(0.2)
-        for node in ("status", "request", "urls"):
-            try:
-                with open(os.path.join(mount_point, node)) as f:
-                    print(f"--- {node} ---")
-                    print(f.read())
-            except OSError as e:
-                print(f"({node}: {e})")
-        # Text answer from training data
-        ans = db_search_answer(line.strip())
-        if ans:
-            print(f"💬 réponse (ancrée sur {ans['source']}, score {ans['score']}):")
-            print(f"  {ans['answer']}")
 
 
 def text_to_vector(text, size):

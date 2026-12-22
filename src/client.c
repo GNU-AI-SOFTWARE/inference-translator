@@ -291,7 +291,7 @@ usage (FILE *out)
              "Usage: inference [--mount DIR] [--db DIR] [--orchestrate DIR] [--history FILE] [--batch [FILE|-]] [--version] [--help]\n"
              "--batch : mode non interactif (pas de TTY requis) — lit des commandes ligne par ligne dans FILE (ou stdin avec -).\n"
              "Client interactif de /inference (par défaut, ou $INFERENCE_MOUNT).\n"
-             "Commandes: /editor /task TÂCHE /submit /fetch URL /learn [URL...] /read-code URL /learn-code URL /watch /conversation [rounds] /history /uptime /reply [question] /good /bad /sigmoid /entrainement URL|hf://... [DIR] /entrainement --from FILE|--from-feedback /hf sync hf://... DIR /db status|search|list|count /status /stats /help /quit.\n"
+             "Commandes: texte libre = /reply TEXTE (défaut) | /editor /task TÂCHE /submit /fetch URL /learn [URL...] /read-code URL /learn-code URL /watch /conversation [rounds] /history /uptime /reply [question] /good /bad /sigmoid /entrainement URL|hf://... [DIR] /entrainement --from FILE|--from-feedback /hf sync hf://... DIR /db status|search|list|count /status /stats /help /quit.\n"
              "Base de données: /db par défaut (--db DIR ou $INFERENCE_DB).\n"
              "Orchestrateur: /orchestrate par défaut (--orchestrate DIR ou $INFERENCE_ORCH).\n"
              "Cache d'entraînement (pour /reply): $INFERENCE_TRAINING ou $HOME/.inference-training.ndjson.\n"
@@ -314,7 +314,22 @@ handle_line (const char *line, size_t llen, bool escaped)
             : inf_client_parse_command (line, arg, sizeof arg);
         if (cmd == INF_CMD_NONE)
           {
-            /* plain text: append to the prompt buffer, multi-line */
+            /* Plain text (no leading '/'): treat as /reply <text> —
+             * P0 feature (2026-12-22): /reply is the default action so
+             * typing a question directly gets an anchored answer instead
+             * of being silently buffered for /submit. */
+            if (llen > 0)
+              {
+                char *q = malloc (llen + 1);
+                if (q != NULL)
+                  {
+                    memcpy (q, line, llen);
+                    q[llen] = '\0';
+                    cmd_reply (q);
+                    free (q);
+                  }
+              }
+            /* also keep the old multi-line buffer for /submit */
             if (g_blen + llen + 1 < INF_PROMPT_MAX)
               {
                 memcpy (g_buf + g_blen, line, llen);
