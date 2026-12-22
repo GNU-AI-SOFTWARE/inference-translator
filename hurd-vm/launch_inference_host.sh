@@ -26,29 +26,39 @@ SRC_ROOT=/home/claire/GNU-AI
 WORK=""
 KEEP=0
 LOAD_HF=0
+SINGLE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --src-root) SRC_ROOT=$(cd "$2" && pwd); shift 2;;
         --work) WORK=$2; shift 2;;
         --keep) KEEP=1; shift;;
         --load-hf) LOAD_HF=1; shift;;
+        --single) SINGLE=1; shift;;
         *) break;;
     esac
 done
 
-# --- singleton: only one launch_inference_host.sh at a time ------------
-# Lock in a world-writable dir with permissive mode so that both a normal
-# user and root (possibly uid-squashed in a namespace) can take it.
-# /run/lock is 1777; /tmp is sticky but the file is created 0666 (umask 000).
-LOCK=${GNUAI_LAUNCH_LOCK:-/run/lock/gnuai-host.launch.lock}
+# --- multi-instance: one lock per user (multi-utilisateur) -------------
+# Default: each uid gets its own lock, so claire/marie/coralie/root can run
+# their own stack concurrently (each with its own work dir + PG port).
+# --single restores the old global singleton; GNUAI_LAUNCH_LOCK overrides
+# the lock path (used by tests). Locks live in a world-writable dir and are
+# created 0666 (umask 000) so root (possibly uid-squashed) can take them too.
+if [ -n "${GNUAI_LAUNCH_LOCK:-}" ]; then
+    LOCK=$GNUAI_LAUNCH_LOCK
+elif [ "$SINGLE" = 1 ]; then
+    LOCK=/run/lock/gnuai-host.launch.lock
+else
+    LOCK=/run/lock/gnuai-host.$(id -u).launch.lock
+fi
 if ! (umask 000; exec 9>>"$LOCK") 2>/dev/null; then
-    LOCK=/tmp/gnuai-host.launch.lock
-    (umask 000; exec 9>>"$LOCK") 2>/dev/null || LOCK="${TMPDIR:-/tmp}/gnuai-host.$(id -u).launch.lock"
+    LOCK=/tmp/gnuai-host.$(id -u).launch.lock
+    (umask 000; exec 9>>"$LOCK") 2>/dev/null || LOCK="${TMPDIR:-/tmp}/gnuai-host.$(id -u).$$.lock"
 fi
 exec 9>>"$LOCK" || { echo "launch_inference_host.sh: cannot create lock $LOCK" >&2; exit 1; }
 chmod 666 "$LOCK" 2>/dev/null
 if ! flock -n 9; then
-    echo "launch_inference_host.sh: already running (lock $LOCK)" >&2
+    echo "launch_inference_host.sh: already running for uid $(id -u) (lock $LOCK; use --single or GNUAI_LAUNCH_LOCK for another instance)" >&2
     exit 1
 fi
 
