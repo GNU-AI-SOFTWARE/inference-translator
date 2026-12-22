@@ -411,6 +411,73 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
     char cmd[4600];
     shell_quote (q, sizeof q, url);
     shell_quote (b, sizeof b, find_httpfs ());
+    /* Mode hôte (pas de settrans/Hurd) : repli sur curl directement. */
+    if (system ("command -v settrans >/dev/null 2>&1") != 0)
+      {
+        char tmp[64], code[72];
+        snprintf (tmp, sizeof tmp, "/tmp/gnuai-fetch-%ld", (long) getpid ());
+        snprintf (code, sizeof code, "%s.code", tmp);
+        snprintf (cmd, sizeof cmd,
+                  "curl -sL --max-time 120 -o %s -w '%%{http_code}' %s > %s 2>/dev/null",
+                  tmp, q, code);
+        printf ("\xe2\x86\x92 fetch %s (curl, mode h\xc3\xb4te)\n", url);
+        if (system (cmd) != 0)
+          {
+            printf ("  \xc3\xa9chec du t\xc3\xa9l\xc3\xa9chargement (curl)\n");
+            return -1;
+          }
+        long status = 0;
+        FILE *cf = fopen (code, "r");
+        if (cf != NULL)
+          {
+            if (fscanf (cf, "%ld", &status) != 1)
+                status = 0;
+            fclose (cf);
+          }
+        *out_status = status;
+        if (headers != NULL && hsz > 0)
+          {
+            snprintf (cmd, sizeof cmd,
+                      "curl -sIL --max-time 60 %s 2>/dev/null", q);
+            FILE *hp = popen (cmd, "r");
+            if (hp != NULL)
+              {
+                size_t hw = 0;
+                char hline[2048];
+                while (hw + 1 < hsz && fgets (hline, sizeof hline, hp) != NULL)
+                  {
+                    size_t hl = strlen (hline);
+                    if (hw + hl >= hsz)
+                        break;
+                    memcpy (headers + hw, hline, hl);
+                    hw += hl;
+                  }
+                headers[hw] = '\0';
+                pclose (hp);
+              }
+          }
+        FILE *bf = fopen (tmp, "rb");
+        if (bf == NULL)
+          {
+            *out_status = 0;
+            return 0;
+          }
+        char *body = malloc (FETCH_MAX_BODY + 1);
+        if (body == NULL)
+          {
+            fclose (bf);
+            printf ("  ENOMEM\n");
+            return -1;
+          }
+        size_t total = fread (body, 1, FETCH_MAX_BODY, bf);
+        fclose (bf);
+        body[total] = '\0';
+        unlink (tmp);
+        unlink (code);
+        *out_body = body;
+        *out_len = total;
+        return 0;
+      }
     /* Robust remount: kill any previous translator on FETCH_MOUNT and
        retry the activation — on Hurd the removal can lag slightly and a
        bare "settrans -a" then fails with EBUSY ("Device or resource
@@ -3457,13 +3524,24 @@ db_load_records (char *buf, size_t bufsz)
     const char *dbn = getenv ("INFERENCE_PSQL_DB");
     if (dbn == NULL || *dbn == '\0')
         dbn = "gnuai";
-    char cmd[320];
+    char cmd[384];
     snprintf (cmd, sizeof cmd,
               "psql -d %s -tA -c \"select row_to_json(t) from training_data t "
               "order by id\" 2>/dev/null", dbn);
     FILE *pp = popen (cmd, "r");
     if (pp == NULL)
         return -1;
+    if (geteuid () == 0)
+      {
+        /* en root, le rôle SQL 'root' n'existe pas : passer par postgres */
+        pclose (pp);
+        snprintf (cmd, sizeof cmd,
+                  "sudo -u postgres psql -d %s -tA -c \"select row_to_json(t) "
+                  "from training_data t order by id\" 2>/dev/null", dbn);
+        pp = popen (cmd, "r");
+        if (pp == NULL)
+            return -1;
+      }
     size_t w = 0;
     char line[300000];
     while (w + 1 < bufsz && fgets (line, sizeof line, pp) != NULL)
