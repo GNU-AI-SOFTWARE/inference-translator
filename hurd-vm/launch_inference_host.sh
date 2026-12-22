@@ -381,6 +381,12 @@ format_client_output() {
 # reloads prior commands (fix: history was lost between run_one calls
 # because each line spawned a fresh `inference --batch -` process).
 HISTFILE="${INFERENCE_HISTORY:-$HOME/.history}"
+# Chaînage logique des prompts, par session hôte : chaque processus client
+# one-shot (un par ligne) reprend le prompt précédent via $WORK/prev et
+# conserve son brouillon dans $WORK/draft — le nouveau prompt inclut
+# toujours l'ancien, pour un processus évolutif.
+export INFERENCE_PREV="${INFERENCE_PREV:-$WORK/prev}"
+export INFERENCE_DRAFT="${INFERENCE_DRAFT:-$WORK/draft}"
 CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestrate --history $HISTFILE"
 # $PS_PROMPT display per command: stats line, dashed separator, the
 # client answer.  The trailing '> ' prompt is printed by the CALLER
