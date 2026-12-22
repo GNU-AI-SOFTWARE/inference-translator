@@ -2006,6 +2006,8 @@ cmd_reply (const char *arg)
                                       sizeof corps) != 0)
                 snprintf (corps, sizeof corps, "%s", abuf);
             unescape_json (titre);
+            unescape_json (titre);
+            unescape_json (corps);
             unescape_json (corps);
             format_prose (corps);
           }
@@ -2050,6 +2052,8 @@ cmd_reply (const char *arg)
                                       sizeof corps) != 0)
                 snprintf (corps, sizeof corps, "%s", text);
             unescape_json (titre);
+            unescape_json (titre);
+            unescape_json (corps);
             unescape_json (corps);
             if (titre[0] != '\0')
                 printf ("  # %s\n\n", titre);
