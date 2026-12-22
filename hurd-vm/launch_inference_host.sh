@@ -254,8 +254,9 @@ echo "nodes: $WORK/inference $WORK/db $WORK/orchestrate (file pairs)" >&2
 # Réindente proprement un bloc de code (unité 4 espaces/niveau, sans
 # espaces de fin de ligne) et déplie le champ "output" d'un JSON
 # d'entraînement (comme format_answer/_reindent_code de launch_inference.py).
-format_client_output() {
-    python3 <<'PYEOF'
+# Le code python est passé via -c (variable) : PAS de heredoc sur stdin,
+# sinon le heredoc remplacerait le flux du client et la réponse serait perdue.
+read -r -d '' FMT_PY <<'PYEOF' || true
 import sys, re, json, textwrap
 
 def reindent(code):
@@ -307,15 +308,60 @@ while i < len(lines):
         text = "\n".join(lines[j:])
         stripped = text.strip()
         if stripped.startswith("{"):
+            # extraction tolérante : le client C tronque la réponse à
+            # 2000 car., le JSON peut donc être incomplet -> json.loads
+            # échoue ; on scanne alors le champ "output" à la main.
+            def unescape(s):
+                out = []
+                i = 0
+                while i < len(s):
+                    if s[i] == "\\" and i + 1 < len(s):
+                        c = s[i + 1]
+                        out.append({"n": "\n", "t": "\t", "r": "\r",
+                                    '"': '"', "\\": "\\", "/": "/"}.get(c, c))
+                        i += 2
+                    else:
+                        out.append(s[i])
+                        i += 1
+                return "".join(out)
+
+            def champ_json(src, cle):
+                m = re.search(r'"' + cle + r'"\s*:\s*"', src)
+                if not m:
+                    return None
+                i = m.end()
+                buf = []
+                while i < len(src):
+                    if src[i] == "\\" and i + 1 < len(src):
+                        buf.append(src[i:i + 2])
+                        i += 2
+                        continue
+                    if src[i] == '"':
+                        break
+                    buf.append(src[i])
+                    i += 1
+                return unescape("".join(buf))
+
+            obj = None
             try:
                 obj = json.loads(stripped)
-                if isinstance(obj, dict):
-                    if obj.get("instruction"):
-                        print("  # " + str(obj["instruction"]) + "\n")
-                    text = str(obj.get("output") or obj.get("response")
-                               or obj.get("RESPONSE") or text)
             except Exception:
-                pass
+                obj = None
+            if isinstance(obj, dict):
+                if obj.get("instruction"):
+                    print("  # " + str(obj["instruction"]) + "\n")
+                text = str(obj.get("output") or obj.get("response")
+                           or obj.get("RESPONSE") or text)
+            else:
+                instr = champ_json(stripped, "instruction") \
+                    or champ_json(stripped, "INSTRUCTION")
+                if instr:
+                    print("  # " + instr + "\n")
+                outp = champ_json(stripped, "output") \
+                    or champ_json(stripped, "response") \
+                    or champ_json(stripped, "RESPONSE")
+                if outp:
+                    text = outp
         if looks_code(text):
             print("  " + reindent(text).replace("\n", "\n  "))
         else:
@@ -323,6 +369,9 @@ while i < len(lines):
         break
     i += 1
 PYEOF
+
+format_client_output() {
+    python3 -c "$FMT_PY"
 }
 
 # --- run the client ----------------------------------------------------
