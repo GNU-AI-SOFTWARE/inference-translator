@@ -2098,6 +2098,27 @@ collect_neurons (char llms[][32], int *nllm, unsigned *in_size)
           }
       }
     if (*nllm == 0)
+      {
+        /* Mode hôte : sonde le neurone du module noyau Linux
+         * (/dev/gnuai-neuron, port kernel de neuron-translator). */
+        const char *kn = "/dev/gnuai-neuron";
+        if (write_root_line (kn, "status", 6) == 0)
+          {
+            char probe[8192];
+            if (read_root (kn, probe, sizeof probe) > 0
+                && strstr (probe, "\"layers\"") != NULL)
+              {
+                snprintf (llms[0], sizeof llms[0], "%s", kn);
+                *nllm = 1;
+                double d = 0;
+                if (inf_json_num_field (probe, "input", &d) == 0 && d > 0)
+                    *in_size = (unsigned) d;
+                else if (*in_size == 0)
+                    *in_size = 10;
+              }
+          }
+      }
+    if (*nllm == 0)
         return -1;
     if (*in_size == 0 || *in_size > TRAIN_VEC_MAX)
         return -1;
