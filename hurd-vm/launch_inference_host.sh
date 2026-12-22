@@ -222,9 +222,11 @@ CLIENT_ARGS="--mount $WORK/inference --db $WORK/db --orchestrate $WORK/orchestra
 # and for the interactive loop alike.
 run_one() {
     [ -n "$1" ] || return 0          # empty line: no prompt block at all
+    printf '%s\n' "$1" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
+    # remet le $PS_PROMPT complet après la requête :
+    # stats fraîches + séparateur plein cadre + '> '
     printf '%s\n' "$(gnuai_prompt)"
     gnuai_sep
-    printf '%s\n' "$1" | "$INF_BIN" $CLIENT_ARGS --batch - 2>/dev/null
     printf '> '
 }
 if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
@@ -241,6 +243,8 @@ if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
     gnuai_sep
     "$INF_BIN" $CLIENT_ARGS --batch "$@"
     rc=$?
+    printf '%s\n' "$(gnuai_prompt)"
+    gnuai_sep
     printf '> '
     exit $rc
 fi
