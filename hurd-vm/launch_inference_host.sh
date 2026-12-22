@@ -288,16 +288,17 @@ if [ $# -gt 0 ] && [ "$1" = "--batch" ]; then
 fi
 printf '%s\n' "$(gnuai_prompt)"
 gnuai_sep
-printf '> '
+# (the '> ' prompt is emitted by read -p inside the loop below)
 # Bash history for the shell loop: ↑/↓ recall across lines AND sessions.
 # We are guaranteed to be under bash here (re-exec guard at the top).
 export HISTFILE="${INFERENCE_HISTORY:-$HOME/.history}"
 export HISTSIZE=1000
 history -a 2>/dev/null
-while IFS= read -r -e line; do
+# read -p: readline's OWN prompt — backspace at position 0 can never erase it
+# (unlike printf '> ' which readline doesn't know about).
+while IFS= read -r -e -p '> ' line; do
     [ -n "$line" ] && history -s "$line" 2>/dev/null
     run_one "$line"
     case "$line" in /quit|/exit) break;; esac
-    printf '> '
 done
 history -w 2>/dev/null
