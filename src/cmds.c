@@ -2052,16 +2052,18 @@ cmd_reply (const char *arg)
                                       sizeof corps) != 0)
               {
                 /* repli : extraction textuelle si le JSON est malformé */
-                const char *k = strstr (text, "\"RESPONSE\": \"");
-                if (k == NULL)
-                    k = strstr (text, "\"response\": \"");
-                if (k == NULL)
-                    k = strstr (text, "\"output\": \"");
+                static const char *keys[] =
+                  { "\"RESPONSE\": \"", "\"response\": \"", "\"output\": \"" };
+                const char *k = NULL;
+                size_t klen = 0;
+                for (int i = 0; i < 3 && k == NULL; i++)
+                  {
+                    k = strstr (text, keys[i]);
+                    klen = strlen (keys[i]);
+                  }
                 if (k != NULL)
                   {
-                    k += strlen ("\"RESPONSE\": \"");
-                    if (k[-1] == 't' || k[-1] == 'e')  /* "response"/"output" */
-                        k = strchr (k - 1, ':') + 3;
+                    k += klen;
                     size_t n = 0;
                     while (k[n] != '\0' && !(k[n] == '"' && k[n+1] == '}')
                            && n + 1 < sizeof corps)
