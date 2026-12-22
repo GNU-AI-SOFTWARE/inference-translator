@@ -51,6 +51,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 import urllib.request
 from datetime import datetime, timezone
@@ -552,6 +553,60 @@ def db_search_answer(query, conninfo="dbname=gnuai host=127.0.0.1 user=gnuai pas
             "matches": len(best)}
 
 
+def _reindent_code(code):
+    """Réindente un bloc de code : unité normalisée à 4 espaces par niveau
+    d'indentation, sans espaces en fin de ligne, lignes vides multiples
+    ramenées à une seule.  La structure (niveaux relatifs) est conservée."""
+    code = textwrap.dedent(code)
+    lines = [l.rstrip() for l in code.splitlines()]
+    # Largeurs d'indentation originales STRICTEMENT positives -> 4, 8, 12...
+    indents = sorted({len(l) - len(l.lstrip()) for l in lines
+                     if l.strip() and len(l) > len(l.lstrip())})
+    niveaux = {w: 4 * (i + 1) for i, w in enumerate(indents)}
+    out = []
+    for l in lines:
+        if not l.strip():
+            if out and out[-1] == "":
+                continue
+            out.append("")
+            continue
+        w = len(l) - len(l.lstrip())
+        out.append(" " * niveaux.get(w, 0) + l.strip())
+    while out and out[0] == "":
+        out.pop(0)
+    while out and out[-1] == "":
+        out.pop()
+    return "\n".join(out)
+
+
+def format_answer(text):
+    """Formate une réponse d'inférence avant affichage.
+
+    Si la réponse ressemble à du code (triple quote ouvrant, ou majorité
+    de lignes de code : def/class/import/from/affectation de littéral),
+    le bloc est réindenté proprement via _reindent_code().  Sinon le
+    texte libre est renvoyé tel quel, simplement débarrassé de ses espaces
+    en fin de ligne.  Un JSON (réponse structurée) n'est jamais touché."""
+    if text is None:
+        return ""
+    non_vides = [l for l in text.splitlines() if l.strip()]
+    code_like = re.findall(
+        r"^(?:def |class |import |from |if __name__|@|\S.* = \{|\S.* = \[)",
+        text, re.M)
+    looks_code = (text.lstrip().startswith(('"""', "'''"))
+                  or (non_vides and len(code_like) >= max(2, len(non_vides) // 2)))
+    if looks_code:
+        return _reindent_code(text)
+    return "\n".join(l.rstrip() for l in text.splitlines())
+
+
+def print_answer(prefix, text):
+    """Affiche une réponse en indentant chaque ligne sous le préfixe."""
+    formatted = format_answer(text)
+    for l in formatted.splitlines():
+        print(prefix + l if l else "")
+
+
 def repl(mount_point):
     """Minimal fallback client over the /inference nodes.
 
@@ -633,7 +688,7 @@ def repl(mount_point):
             ans = db_search_answer(query)
             if ans:
                 print(f"  💬 réponse (ancrée sur {ans['source']}, score {ans['score']}, {ans['matches']} correspondances):")
-                print(f"  {ans['answer']}")
+                print_answer("  ", ans["answer"])
             continue
         # Default: /reply semantics — a plain prompt (no /command) is treated
         # as /reply <text>: probe neurons + anchored answer from training data.
@@ -663,7 +718,7 @@ def repl(mount_point):
         ans = db_search_answer(query)
         if ans:
             print(f"  💬 réponse (ancrée sur {ans['source']}, score {ans['score']}):")
-            print(f"  {ans['answer']}")
+            print_answer("  ", ans["answer"])
         # Also submit to /inference/prompt for the orchestrator path
         with open(os.path.join(mount_point, "prompt"), "w") as f:
             f.write(line + "\n")
