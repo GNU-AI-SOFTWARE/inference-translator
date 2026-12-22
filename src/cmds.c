@@ -2142,10 +2142,19 @@ train_text (const char *source_url, long http_status, const char *text,
         memcpy (chunk, chunks[c], clens[c]);
         chunk[clens[c]] = '\0';
 
-        const char *llm = llms[c % nllm];
+        const char *llm = nllm > 0 ? llms[c % nllm] : "host-local";
         double vec[TRAIN_VEC_MAX];
         inf_text_to_vector (chunk, vec, in_size);
-
+        double vals[TRAIN_VEC_MAX];
+        size_t nv = 0;
+        if (nllm == 0)
+          {
+            /* mode hôte : la "sortie du neurone" est l'histogramme local */
+            inf_text_to_vector (chunk, vals, 5);
+            nv = 5;
+          }
+        else
+        {
         char incmd[2048];
         size_t off = 0;
         off += (size_t) snprintf (incmd + off, sizeof incmd - off, "input ");
@@ -2167,14 +2176,13 @@ train_text (const char *source_url, long http_status, const char *text,
             printf ("  extrait %zu: sortie de %s illisible\n", c + 1, llm);
             continue;
           }
-        double vals[TRAIN_VEC_MAX];
-        size_t nv = 0;
         inf_parse_neuron_output (out_text, vals, TRAIN_VEC_MAX, &nv);
         if (nv == 0)
           {
             printf ("  extrait %zu: aucune sortie de %s\n", c + 1, llm);
             continue;
           }
+        }
 
         /* content = {"input":..,"output":[..],"neuron":"/llmK"} */
         char ein[TRAIN_CHUNK_MAX * 6 + 8];
@@ -2310,6 +2318,16 @@ train_neurons_or_die (char llms[][32], int *nllm, unsigned *in_size)
         if (ensure_ephemeral_neuron ()
             && collect_neurons (llms, nllm, in_size) == 0)
             return;
+        if (system ("command -v settrans >/dev/null 2>&1") != 0)
+          {
+            /* Mode hôte (pas de settrans/Hurd) : pas de neurone montable,
+             * on vectorise localement (même histogramme que le trainer). */
+            printf ("  mode hôte : aucun neurone montable, vectorisation "
+                    "locale des extraits (5 valeurs)\n");
+            *nllm = 0;
+            *in_size = 5;
+            return;
+          }
         printf ("  aucun neurone monté (/llm1..N) ou entrée illisible : "
                 "/entrainement fait passer chaque extrait par le "
                 "neuron-translator\n"
