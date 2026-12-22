@@ -353,6 +353,9 @@ handle_line (const char *line, size_t llen, bool escaped)
           case INF_CMD_LEARN:
             cmd_learn (arg);
             break;
+          case INF_CMD_CRAWL:
+            cmd_crawl (arg);
+            break;
           case INF_CMD_READ_CODE:
             cmd_read_code (arg);
             break;

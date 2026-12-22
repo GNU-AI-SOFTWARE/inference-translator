@@ -681,6 +681,256 @@ cmd_learn (const char *arg)
       }
 }
 
+/* --- /crawl: systematic same-host exploration (BFS) ------------------ */
+
+/* extract href/src links from HTML BODY, resolve against BASE, keep only
+ * same-host http(s) links; append to OUT (dedup). Returns count added. */
+static size_t
+crawl_extract_links (const char *body, const char *base, char out[][2048],
+                     size_t maxout, size_t *nout)
+{
+    char bscheme[8], bhost[256];
+    if (!inf_url_host (base, bhost, sizeof bhost))
+        return 0;
+    snprintf (bscheme, sizeof bscheme, "%.7s",
+              strncmp (base, "https", 5) == 0 ? "https" : "http");
+    size_t added = 0;
+    const char *p = body;
+    while ((p = strcasestr (p, "href=")) != NULL
+           || (p = strcasestr (p, "src=")) != NULL)
+      {
+        /* restart properly: search both each iteration */
+        break;
+      }
+    /* simpler single pass over both attributes */
+    p = body;
+    while (*p != '\0' && *nout + added < maxout)
+      {
+        const char *h = strcasestr (p, "href=");
+        const char *c = strcasestr (p, "src=");
+        const char *a;
+        if (h == NULL) a = c;
+        else if (c == NULL) a = h;
+        else a = h < c ? h : c;
+        if (a == NULL)
+            break;
+        p = a + 5;
+        char q = *p;
+        if (q != '"' && q != '\'')
+          {
+            /* unquoted value */
+            char val[2048];
+            size_t vl = 0;
+            while (*p != '\0' && *p != ' ' && *p != '>' && *p != '\t'
+                   && vl + 1 < sizeof val)
+                val[vl++] = *p++;
+            val[vl] = '\0';
+            p = val + vl; /* not used; advance below */
+            /* re-advance p past the value */
+            p = a + 5;
+            while (*p != '\0' && *p != ' ' && *p != '>' && *p != '\t')
+                p++;
+            /* resolve val */
+            if (val[0] != '\0')
+              {
+                char abs[2048];
+                if (strncmp (val, "http://", 7) == 0
+                    || strncmp (val, "https://", 8) == 0)
+                    snprintf (abs, sizeof abs, "%s", val);
+                else if (val[0] == '/')
+                    snprintf (abs, sizeof abs, "%s://%s%s", bscheme, bhost, val);
+                else
+                  {
+                    const char *sl = strrchr (base, '/');
+                    if (sl != NULL && sl > base + 8)
+                        snprintf (abs, sizeof abs, "%.*s/%s",
+                                  (int) (sl - base), base, val);
+                    else
+                        snprintf (abs, sizeof abs, "%s://%s/%s",
+                                  bscheme, bhost, val);
+                  }
+                /* strip fragment */
+                char *frag = strchr (abs, '#');
+                if (frag != NULL)
+                    *frag = '\0';
+                char ah[256];
+                if (inf_url_host (abs, ah, sizeof ah)
+                    && strcasecmp (ah, bhost) == 0)
+                  {
+                    size_t i;
+                    for (i = 0; i < *nout + added; i++)
+                        if (strcmp (out[i], abs) == 0)
+                            break;
+                    if (i == *nout + added && *nout + added < maxout)
+                      {
+                        snprintf (out[*nout + added], 2048, "%s", abs);
+                        added++;
+                      }
+                  }
+              }
+          }
+        else
+          {
+            p++;
+            char val[2048];
+            size_t vl = 0;
+            while (*p != '\0' && *p != q && vl + 1 < sizeof val)
+                val[vl++] = *p++;
+            val[vl] = '\0';
+            if (*p == q)
+                p++;
+            if (val[0] != '\0'
+                && strncmp (val, "javascript:", 11) != 0
+                && strncmp (val, "mailto:", 7) != 0
+                && val[0] != '#')
+              {
+                char abs[2048];
+                if (strncmp (val, "http://", 7) == 0
+                    || strncmp (val, "https://", 8) == 0)
+                    snprintf (abs, sizeof abs, "%s", val);
+                else if (val[0] == '/')
+                    snprintf (abs, sizeof abs, "%s://%s%s", bscheme, bhost, val);
+                else
+                  {
+                    const char *sl = strrchr (base, '/');
+                    if (sl != NULL && sl > base + 8)
+                        snprintf (abs, sizeof abs, "%.*s/%s",
+                                  (int) (sl - base), base, val);
+                    else
+                        snprintf (abs, sizeof abs, "%s://%s/%s",
+                                  bscheme, bhost, val);
+                  }
+                char *frag = strchr (abs, '#');
+                if (frag != NULL)
+                    *frag = '\0';
+                char ah[256];
+                if (inf_url_host (abs, ah, sizeof ah)
+                    && strcasecmp (ah, bhost) == 0)
+                  {
+                    size_t i;
+                    for (i = 0; i < *nout + added; i++)
+                        if (strcmp (out[i], abs) == 0)
+                            break;
+                    if (i == *nout + added && *nout + added < maxout)
+                      {
+                        snprintf (out[*nout + added], 2048, "%s", abs);
+                        added++;
+                      }
+                  }
+              }
+          }
+      }
+    return added;
+}
+
+void
+cmd_crawl (const char *arg)
+{
+    char url[2048] = "";
+    int depth = 2;
+    size_t maxpages = 25;
+    if (arg != NULL)
+      {
+        char tmp[4096];
+        snprintf (tmp, sizeof tmp, "%s", arg);
+        char *sp = strchr (tmp, ' ');
+        if (sp != NULL)
+          {
+            *sp = '\0';
+            char *rest = sp + 1;
+            char *tok = strtok (rest, " ");
+            int ti = 0;
+            while (tok != NULL)
+              {
+                if (ti == 0) depth = atoi (tok);
+                else maxpages = (size_t) strtoul (tok, NULL, 10);
+                ti++;
+                tok = strtok (NULL, " ");
+              }
+          }
+        snprintf (url, sizeof url, "%s", tmp);
+      }
+    inf_url_trim (url);
+    if (!inf_url_valid (url))
+      {
+        printf ("  usage: /crawl URL [depth=2] [max=25]\n");
+        return;
+      }
+    if (depth < 1) depth = 1;
+    if (depth > 5) depth = 5;
+    if (maxpages < 1) maxpages = 1;
+    if (maxpages > 200) maxpages = 200;
+
+    static char queue[256][2048];
+    static int qdepth[256];
+    size_t nq = 0;
+    snprintf (queue[nq], 2048, "%s", url);
+    qdepth[nq] = 0;
+    nq++;
+    size_t visited = 0;
+    printf ("  crawl: %s (depth %d, max %zu pages)\n", url, depth, maxpages);
+    while (nq > 0 && visited < maxpages)
+      {
+        char cur[2048];
+        int cd;
+        /* pop front */
+        snprintf (cur, sizeof cur, "%s", queue[0]);
+        cd = qdepth[0];
+        memmove (queue, queue + 1, (nq - 1) * sizeof queue[0]);
+        memmove (qdepth, qdepth + 1, (nq - 1) * sizeof qdepth[0]);
+        nq--;
+        /* dedup against visited: linear scan is fine at this scale */
+        /* (visited tracked via a static list) */
+        static char seen[256][2048];
+        size_t ns = visited;
+        size_t i;
+        for (i = 0; i < ns; i++)
+            if (strcmp (seen[i], cur) == 0)
+                break;
+        if (i < ns)
+            continue;
+        if (visited < 256)
+          {
+            snprintf (seen[visited], 2048, "%s", cur);
+          }
+        visited++;
+
+        long status;
+        char *body;
+        size_t blen;
+        printf ("  [%zu/%zu] (d%d) %s\n", visited, maxpages, cd, cur);
+        if (fetch_url (cur, &status, &body, &blen) != 0)
+            continue;
+        print_http_status (status);
+        if (status < 200 || status >= 300)
+          {
+            free (body);
+            continue;
+          }
+        char text[262144];
+        inf_html_to_text (text, sizeof text, body);
+        char sum[65];
+        inf_sha256_hex (sum, (const unsigned char *) text, strlen (text));
+        char rec[300000];
+        inf_training_record (rec, sizeof rec, cur, status, text, sum);
+        db_store_and_report (rec);
+        training_cache_append (rec);
+
+        /* enqueue same-host links */
+        if (cd < depth && nq < 250)
+          {
+            size_t nout = nq;
+            size_t added = crawl_extract_links (body, cur, queue, 256, &nout);
+            for (size_t k = nq; k < nout; k++)
+                qdepth[k] = cd + 1;
+            nq = nout;
+            (void) added;
+          }
+        free (body);
+      }
+    printf ("  crawl terminé : %zu page(s) explorée(s)\n", visited);
+}
+
 /* Write one training record to the db mount root and print the
  * (highlighted) answer: inserted green, duplicate yellow, error red. */
 void

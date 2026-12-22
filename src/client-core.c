@@ -88,6 +88,8 @@ inf_client_parse_command (const char *line, char *arg, size_t argsz)
                 cmd = INF_CMD_HELP;
             else if (strcmp (inf_actions[i].command, "/learn") == 0)
                 cmd = INF_CMD_LEARN;
+            else if (strcmp (inf_actions[i].command, "/crawl") == 0)
+                cmd = INF_CMD_CRAWL;
             else if (strcmp (inf_actions[i].command, "/read-code") == 0)
                 cmd = INF_CMD_READ_CODE;
             else if (strcmp (inf_actions[i].command, "/learn-code") == 0)

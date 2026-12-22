@@ -22,6 +22,7 @@ const struct inf_action inf_actions[] =
     { "/help",   "afficher cette aide" },
     { "/quit",   "quitter" },
     { "/learn",  "enregistrer les URL de la requête comme éléments d'entraînement dans /db (training_data)" },
+    { "/crawl",  "explorer un site de façon systémique (BFS same-host) : /crawl URL [depth=2] [max=25] et stocker chaque page dans /db" },
     { "/read-code", "lire le code d'une URL : langage détecté + coloration syntaxique" },
     { "/learn-code", "lire le code d'une URL (langage détecté) ET l'enregistrer dans /db (training_data)" },
     { "/uptime", "version du client et du translator + uptime de la session" },

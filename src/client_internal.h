@@ -53,6 +53,7 @@ void cmd_history (void);
 void cmd_uptime (void);
 void cmd_fetch (const char *arg);
 void cmd_learn (const char *arg);
+void cmd_crawl (const char *arg);
 void cmd_stats (void);
 void cmd_help (void);
 void cmd_task (const char *arg);
