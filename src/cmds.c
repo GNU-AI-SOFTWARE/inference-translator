@@ -1967,7 +1967,11 @@ cmd_reply (const char *arg)
                               {
                                 char indented[1601];
                                 reindent_code (abuf, indented, sizeof indented);
-                                printf ("  %s\n", indented);
+                                char hl[6408];
+                                inf_code_highlight (hl, sizeof hl, indented,
+                                                    inf_lang_detect ("", abuf),
+                                                    inf_client_color ());
+                                printf ("  %s\n", hl);
                               }
                             else
                               printf ("  %s\n", abuf);
@@ -2002,7 +2006,11 @@ cmd_reply (const char *arg)
           {
             char indented[4001];
             reindent_code (abuf, indented, sizeof indented);
-            printf ("  %s\n", indented);
+            char hl[16008];
+            inf_code_highlight (hl, sizeof hl, indented,
+                                inf_lang_detect ("", abuf),
+                                inf_client_color ());
+            printf ("  %s\n", hl);
           }
         else if (abuf[0] == '{')
           {

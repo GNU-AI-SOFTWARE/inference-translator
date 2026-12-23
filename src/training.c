@@ -332,7 +332,6 @@ inf_training_search (const char *ndjson, const char *query,
     size_t df[QWORDS_MAX] = { 0 };
     size_t nrec = count_df (ndjson, words, nw, df);
     double best = 0;
-    int best_err_rel = 0;       /* pertinence erreur du meilleur record */
     bool best_had_class = false; /* le meilleur nomme la classe d'erreur */
     /* Signature d'erreur de la requête : si elle nomme une erreur, le
      * contexte (/editor) doit piloter la réponse — on ne retiendra un
@@ -431,12 +430,23 @@ inf_training_search (const char *ndjson, const char *query,
                         sc = 100.0 + 10.0 * err_rel + 0.001 * sc;
                     else
                         sc = 0.001 * sc;   /* non pertinent : quasi nul */
+                    /* La requête demande le code corrigé (« corrige le
+                     * code ») : un record qui EST du code (commence par
+                     * un commentaire, import ou def) bat la prose. */
+                    if (strstr (qlow_big, "code") != NULL)
+                      {
+                        const char *cs = content;
+                        while (*cs == ' ' || *cs == '\n' || *cs == '\t')
+                            cs++;
+                        if (*cs == '#' || strncmp (cs, "import ", 7) == 0
+                            || strncmp (cs, "def ", 4) == 0)
+                            sc += 300.0;
+                      }
                   }
                 /* P0-3 tie-break: >= keeps the last (most recent) on ties */
                 if (sc >= best && sc > 0)
                   {
                     best = sc;
-                    best_err_rel = err_rel;
                     best_had_class = rec_has_class;
                     memcpy (bestline, line, llen + 1);
                   }
