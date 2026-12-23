@@ -1962,6 +1962,7 @@ cmd_reply (const char *arg)
                             if (al > 800) al = 800;
                             memcpy (abuf, ans, al);
                             abuf[al] = '\0';
+                            unescape_json (abuf);   /* \n littéral -> vrai saut */
                             if (strstr (abuf, "def ") || strstr (abuf, "import ")
                                 || strstr (abuf, "class ") || strstr (abuf, "```"))
                               {
@@ -1997,6 +1998,7 @@ cmd_reply (const char *arg)
         if (al > 2000) al = 2000;
         memcpy (abuf, ans, al);
         abuf[al] = '\0';
+        unescape_json (abuf);           /* \n littéral -> vrai saut */
         printf ("  💬 réponse (ancrée sur %s) :\n",
                 url[0] != '\0' ? url : "cache local");
         /* séparateur de 100 tirets entre l'étiquette et la réponse */
@@ -2066,6 +2068,7 @@ cmd_reply (const char *arg)
     char answer[4096];
     if (inf_training_answer (cache, query, answer, sizeof answer, 3) > 0)
       {
+        unescape_json (answer);        /* \n littéral -> vrai saut */
         printf ("  réponse (ancrée sur %s) : %s\n",
                 url[0] != '\0' ? url : "cache local", answer);
         note_last_reply (query, answer, url);

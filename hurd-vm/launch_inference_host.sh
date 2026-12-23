@@ -362,6 +362,11 @@ while i < len(lines):
                     or champ_json(stripped, "RESPONSE")
                 if outp:
                     text = outp
+        # dé-échappe les séquences JSON littérales (\n, \t, \", \\) :
+        # les contenus du cache arrivent parfois avec des \n échappés
+        if "\\n" in text or "\\t" in text or '\\"' in text:
+            text = text.replace("\\n", "\n").replace("\\t", "\t") \
+                       .replace('\\"', '"').replace("\\\\", "\\")
         if looks_code(text):
             print("  " + reindent(text).replace("\n", "\n  "))
         else:
