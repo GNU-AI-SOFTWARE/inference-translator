@@ -37,6 +37,7 @@ const struct inf_action inf_actions[] =
     { "/hf", "hf://buckets/... : lister (list) ou synchroniser (sync) un bucket/dataset HF vers un dossier local, puis ingérer dans /db" },
     { "/code", "code depuis /db : /code [langage] description (ex. /code c hello world)" },
     { "/db", "base en source de vérité : /db status|search MOT|list [N]|count lisent /db d'abord, /db sync recopie /db dans le cache" },
+    { "/cache", "cache d'entraînement local : /cache (status) | /cache clear pour le vider" },
 };
 
 const size_t inf_actions_count =

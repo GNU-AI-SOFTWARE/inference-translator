@@ -112,6 +112,8 @@ inf_client_parse_command (const char *line, char *arg, size_t argsz)
                 cmd = INF_CMD_HF;
             else if (strcmp (inf_actions[i].command, "/db") == 0)
                 cmd = INF_CMD_DB;
+            else if (strcmp (inf_actions[i].command, "/cache") == 0)
+                cmd = INF_CMD_CACHE;
             else if (strcmp (inf_actions[i].command, "/code") == 0)
                 cmd = INF_CMD_CODE;
             else if (strcmp (inf_actions[i].command, "/good") == 0)
@@ -127,6 +129,7 @@ inf_client_parse_command (const char *line, char *arg, size_t argsz)
                  || cmd == INF_CMD_LEARN_CODE || cmd == INF_CMD_TRAINING
                  || cmd == INF_CMD_REPLY || cmd == INF_CMD_HF
                  || cmd == INF_CMD_DB || cmd == INF_CMD_CODE
+                 || cmd == INF_CMD_CACHE
                  || cmd == INF_CMD_CONVERSATION)
                 && arg != NULL && argsz > 0)
               {

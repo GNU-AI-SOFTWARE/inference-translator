@@ -229,6 +229,7 @@ enum inf_client_cmd
     INF_CMD_CODE,
     INF_CMD_GOOD,
     INF_CMD_BAD,
+    INF_CMD_CACHE,
     INF_CMD_CONVERSATION,
     /* Workflow GTD — hors table gelée, délégué à ~/launch_inference.py */
     INF_CMD_INBOX,

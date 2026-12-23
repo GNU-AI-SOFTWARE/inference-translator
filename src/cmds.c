@@ -1163,6 +1163,8 @@ cmd_help (void)
     printf ("    /inbox <texte...>        capture GTD dans ~/workspace/inbox/<horodatage>.md\n");
     printf ("                             ex. /inbox appeler le dentiste mardi\n");
     printf ("    /inbox list              liste les éléments en attente de traitement\n");
+    printf ("    /cache [status]         état du cache d'entraînement local\n");
+    printf ("    /cache clear             vider le cache d'entraînement local\n");
     printf ("    /projet <nom> <desc...>  crée ~/workspace/projets/<nom>/README.md\n");
     printf ("                             (résultat attendu + prochaine action vierge)\n");
     printf ("                             ex. /projet site-web refonte vitrine avant juin\n");
@@ -4336,6 +4338,55 @@ db_get (const char *rest)
         n++;
       }
     printf ("  %ld ligne(s) dans la table « %s »\n", n, table);
+}
+
+/* /cache [status] | /cache clear — cache d'entraînement local (NDJSON). */
+void
+cmd_cache (const char *arg)
+{
+    const char *p = g_training_cache;
+
+    if (arg == NULL || *arg == '\0' || strcmp (arg, "status") == 0)
+      {
+        struct stat st;
+        if (p == NULL || p[0] == '\0' || stat (p, &st) != 0)
+          {
+            printf ("  cache d'entraînement : %s (absent)\n",
+                    p != NULL ? p : "?");
+            return;
+          }
+        unsigned long n = 0;
+        FILE *f = fopen (p, "r");
+        if (f != NULL)
+          {
+            char l[65536];
+            while (fgets (l, sizeof l, f) != NULL)
+                n++;
+            fclose (f);
+          }
+        printf ("  cache d'entraînement : %s\n", p);
+        printf ("  taille : %lld octets, %lu enregistrement(s)\n",
+                (long long) st.st_size, n);
+        return;
+      }
+    if (strcmp (arg, "clear") == 0 || strcmp (arg, "vider") == 0)
+      {
+        if (p == NULL || p[0] == '\0')
+          {
+            printf ("  aucun cache configuré ($INFERENCE_TRAINING)\n");
+            return;
+          }
+        int fd = open (p, O_WRONLY | O_TRUNC);
+        if (fd < 0)
+          {
+            printf ("  vidage impossible : %s: %s\n", p, strerror (errno));
+            return;
+          }
+        close (fd);
+        printf ("  cache vidé : %s (0 octet)\n", p);
+        return;
+      }
+    printf ("  usage: /cache [status] | /cache clear\n");
 }
 
 void

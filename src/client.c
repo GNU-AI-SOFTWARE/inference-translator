@@ -512,6 +512,9 @@ handle_line (const char *line, size_t llen, bool escaped)
           case INF_CMD_DB:
             cmd_db (arg);
             break;
+          case INF_CMD_CACHE:
+            cmd_cache (arg);
+            break;
           case INF_CMD_CODE:
             cmd_code (arg);
             break;

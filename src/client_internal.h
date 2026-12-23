@@ -73,6 +73,7 @@ void cmd_stats (void);
 void cmd_help (void);
 void cmd_task (const char *arg);
 void cmd_submit (void);
+void cmd_cache (const char *arg);   /* /cache [status] | /cache clear */
 void cmd_editor (void);
 void cmd_read_code (const char *arg);
 void cmd_learn_code (const char *arg);
