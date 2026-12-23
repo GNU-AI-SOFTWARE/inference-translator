@@ -10,6 +10,7 @@
 
 #include "inference.h"
 
+#include <ctype.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <strings.h>
@@ -698,4 +699,5 @@ inf_text_highlight (char *out, size_t outsz, const char *text, bool color)
     out[n] = '\0';
     return n;
 }
+
 
