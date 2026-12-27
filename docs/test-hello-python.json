@@ -1,0 +1,6 @@
+{
+  "prompt": "Écris un programme hello world en Python : une fonction main() qui affiche 'Hello, GNU AI!' et l'appel sous if __name__ == '__main__'.",
+  "task": "answer",
+  "urls": [],
+  "params": { "language": "python", "style": "fonction main + guard __main__", "expected_output": "Hello, GNU AI!" }
+}
