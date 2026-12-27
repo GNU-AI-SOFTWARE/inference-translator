@@ -1,0 +1,6 @@
+{
+  "prompt": "Résume https://example.org/article en 5 points",
+  "task": "summarize",
+  "urls": ["https://example.org/article"],
+  "params": { "language": "fr", "points": 5 }
+}

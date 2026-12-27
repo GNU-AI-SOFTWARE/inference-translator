@@ -1,0 +1,78 @@
+GNU AI — Procédure de test avec la commande JSON
+==================================================
+
+Fichier de commande : test-gnu-ai.json (même répertoire).
+Contrat : trio JSON gelé en phase 0 (request / status / result),
+voir inference-translator/PLAN.md §3.3.
+
+1. PRÉREQUIS
+------------
+- Pile montée en local sur Debian GNU/Hurd :
+    /inference   (inference-translator)
+    /orchestrate (orchestrator-translator)
+    /llm1 ... /llmN (neuron-translator, une instance par point de montage)
+    /db          (data-base-translator, PostgreSQL derrière)
+    /web         (httpfs-translator)
+- Commande de test : test-gnu-ai.json
+
+2. COMMANDE JSON DE TEST
+------------------------
+{
+  "prompt": "Résume https://example.org/article en 5 points",
+  "task": "summarize",
+  "urls": ["https://example.org/article"],
+  "params": { "language": "fr", "points": 5 }
+}
+
+3. DÉROULEMENT DU TEST
+----------------------
+# 1. Soumettre la commande (write sur /inference/prompt)
+cat test-gnu-ai.json | sudo tee /inference/prompt
+
+# 2. Vérifier la requête structurée (type 1)
+cat /inference/request     # attendu : task=summarize, urls=[...], params={...}
+cat /inference/urls        # une URL par ligne
+cat /inference/task        # summarize
+
+# 3. Suivre l'exécution (type 2)
+cat /inference/status      # idle -> composing -> parsed -> submitted
+cat /orchestrate/status    # run_id, state, instances /llm<N>
+
+# 4. Lire le résultat agrégé (type 3, seule sortie officielle)
+cat /orchestrate/result    # attendu : { run_id, aggregate_strategy, output, confidence }
+
+# 5. Vérifier la persistance
+cat /db/runs/<run_id>      # la trace complète est dans PostgreSQL via /db
+
+4. RÉSULTATS ATTENDUS
+---------------------
+- /inference/request reflète fidèlement le JSON soumis (aucune perte
+  de task, urls, params).
+- /orchestrate/status montre les N instances et leur état.
+- /orchestrate/result est un JSON valide de type 3 avec run_id cohérent.
+- /db contient le run, ses instances et le contenu archivé.
+
+5. TESTS SECONDAIRES
+--------------------
+# URL en erreur : le statut non-200 est une DONNÉE, pas une erreur POSIX
+sed 's|example.org/article|example.org/404|' test-gnu-ai.json | sudo tee /inference/prompt
+cat /web/example.org/404/status
+cat /db/training_data                # le 404 y est archivé avec http_status
+
+# Tâche inconnue : repli sur task=custom sans erreur
+echo '{"prompt":"dis bonjour","task":"custom","urls":[],"params":{}}' | sudo tee /inference/prompt
+cat /inference/request
+
+# Multi-utilisateurs (exigence des 5 dépôts) : deux prompts concurrents
+(cat test-gnu-ai.json | sudo tee /inference/prompt) & \
+  (echo '{"prompt":"traduis hello en anglais","task":"translate","urls":[],"params":{"language":"en"}}' | sudo tee /inference/prompt); wait
+
+6. EN MODE CLUSTER (dès la phase 3)
+-----------------------------------
+Même procédure, le prompt transite par le canal SSH du cluster :
+  cat test-gnu-ai.json | ssh <noeud> inference     # trame request après le hello
+  ssh <noeud> 'cat /orchestrate/result'
+Le trio JSON reste identique ; seul le transport change.
+
+Claire Ivanenka — claire@gnu-ai.org
+GNU AI — https://gnu-ai.org
