@@ -34,13 +34,24 @@ D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
 
 if command -v script >/dev/null 2>&1 && [ "${INFERENCE_TEST_FORCE_PTYRUN:-0}" != 1 ]; then
-    pty() { script -qec "$1" /dev/null; }
+    pty_raw() { script -qec "$1" /dev/null; }
 else
     PTY="$D/ptyrun"
     ${CC:-cc} -O2 -o "$PTY" "$TESTDIR/ptyrun.c" 2>/dev/null \
         || { say "test_client: SKIP: no script(1) and no C compiler for ptyrun.c"; exit 77; }
-    pty() { PTYRUN_DEBUG=1 "$PTY" sh -c "$1"; }
+    pty_raw() { PTYRUN_DEBUG=1 "$PTY" sh -c "$1"; }
 fi
+
+# Hermetic per-session state: the client persists its draft
+# ($INFERENCE_DRAFT) and the chained previous prompt ($INFERENCE_PREV)
+# under $HOME by default; give each pty session its own files so the
+# sessions stay independent of each other and of the runner's $HOME.
+SESS=0
+pty() {
+    SESS=$((SESS+1))
+    export INFERENCE_DRAFT="$D/draft.$SESS" INFERENCE_PREV="$D/prev.$SESS"
+    pty_raw "$1"
+}
 
 M="$D/inference"
 mkdir -p "$M"

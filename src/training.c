@@ -217,14 +217,16 @@ training_score_idf (const char *content, char words[][64], size_t nw,
                 continue;
             /* P0-4 (review .opencore 2026-12-22): word-boundary matching
              * instead of raw strstr, so "art" no longer matches "heart"
-             * and "output" no longer matches every JSON key. */
+             * and "output" no longer matches every JSON key.  The LEFT
+             * boundary is kept strict (the match must start at a token
+             * start); on the right a prefix match is accepted so that
+             * "bonjour" still matches "bonjours" (plurals/derivations). */
             const char *p = low;
             while ((p = strstr (p, words[i])) != NULL)
               {
                 int before_ok = (p == low)
                     || !isalnum ((unsigned char) p[-1]);
-                int after_ok = !isalnum ((unsigned char) p[strlen (words[i])]);
-                if (before_ok && after_ok)
+                if (before_ok)
                   {
                     /* TF: count occurrences, log-dampened */
                     score += (nrec == 0 ? 1.0 : (double) nrec / (double) df[i]);

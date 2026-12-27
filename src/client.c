@@ -422,13 +422,16 @@ handle_line (const char *line, size_t llen, bool escaped)
                     snprintf (combined, sizeof combined, "%s", line);
                 cmd_reply (combined);
                 inf_prev_set (combined);
-                /* le buffer courant devient le prompt chaîné */
-                size_t cn = strlen (combined);
-                if (cn >= INF_PROMPT_MAX)
-                    cn = INF_PROMPT_MAX - 1;
-                memcpy (g_buf, combined, cn);
-                g_blen = cn;
-                g_buf[g_blen] = '\0';
+                /* le buffer courant garde la ligne tapée (le chaînage ne
+                 * sert que de contexte à /reply) : /submit écrit le buffer
+                 * composé, pas l'historique chaîné */
+                if (g_blen + llen + 1 < INF_PROMPT_MAX)
+                  {
+                    memcpy (g_buf + g_blen, line, llen);
+                    g_blen += llen;
+                    g_buf[g_blen++] = '\n';
+                    g_buf[g_blen] = '\0';
+                  }
               }
             return;
           }
