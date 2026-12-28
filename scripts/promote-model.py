@@ -50,27 +50,40 @@ def psql(db, sql):
     return r.stdout.strip()
 
 
+def safe_name(name):
+    """Filesystem-safe form of a model name (--name is user input and
+    used in /tmp output paths): no separators, no '..'."""
+    return ''.join(c if (c.isalnum() or c in '-_.') else '_'
+                   for c in str(name))[:64] or 'model'
+
+
 def latest_eval(db, name):
+    # SECURITY: --name is user input: SQL-quote it with q().
     row = psql(db, "select model_version, ppl_heldout, qa_score, a4_score,"
                    " verdict from eval_runs where model_name = '%s'"
-                   " order by id desc limit 1" % name)
+                   " order by id desc limit 1" % q(name))
     if not row:
         return None
-    v, ppl, qa, a4, verdict = row.split('|')
-    return {'version': int(v), 'ppl': float(ppl), 'qa': float(qa),
-            'a4': float(a4), 'verdict': verdict}
+    try:
+        v, ppl, qa, a4, verdict = row.split('|')
+        return {'version': int(v), 'ppl': float(ppl), 'qa': float(qa),
+                'a4': float(a4), 'verdict': verdict}
+    except (ValueError, TypeError):
+        return None
 
 
 def model_versions(db, name):
+    # SECURITY: SQL-quote the user-supplied name.
     out = psql(db, "select version from models where name = '%s'"
-                   " order by version desc" % name)
+                   " order by version desc" % q(name))
     return [int(v) for v in out.splitlines() if v.strip()]
 
 
 def export_model(db, name, version, path):
     # models.payload is TEXT holding the bytea hex form ("\x....")
     pl = psql(db, "select payload from models"
-                  " where name = '%s' and version = %d" % (name, version))
+                  # SECURITY: SQL-quote the user-supplied name.
+                  " where name = '%s' and version = %d" % (q(name), version))
     with open(path, 'wb') as f:
         f.write(bytes.fromhex(pl[2:] if pl.startswith('\\x') else pl))
     return path
@@ -82,7 +95,10 @@ def nn_topology(path):
         'tfd', __file__.rsplit('/', 1)[0] + '/train-from-db.py')
     tfd = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tfd)
-    sizes, _, _ = tfd.load_nn(path)
+    try:
+        sizes, _, _ = tfd.load_nn(path)
+    except ValueError as e:
+        sys.exit('promote: %s' % e)
     return ','.join(map(str, sizes)), sizes[0], sizes[-1]
 
 
@@ -111,7 +127,8 @@ def db_write_incident(db, kind, model_name, version, note):
     # incidents carries no detail column: the note rides in `kind`
     sql = ("insert into incidents (run_id, instance_id, kind)"
            " values (NULL, NULL, '%s:%s:v%s:%s')"
-           % (kind, model_name, version, note.replace("'", "''")))
+           # SECURITY: SQL-quote the user-supplied model name.
+           % (q(kind), q(model_name), version, note.replace("'", "''")))
     subprocess.run(['psql', '-d', db, '-tA', '-c', sql],
                    capture_output=True, text=True, timeout=60)
 
@@ -196,7 +213,7 @@ def main():
         if prev is None:
             sys.exit('watchdog: no previous model version')
         ppath = export_model(args.db, args.name, prev,
-                             '/tmp/promote-%s-v%d.nn' % (args.name, prev))
+                             '/tmp/promote-%s-v%d.nn' % (safe_name(args.name), prev))
         topo, n_in, _ = nn_topology(ppath)
         res = watchdog(args.db, args.orchestrate, args.name, args.since,
                        ppath, topo, n_in)
@@ -217,13 +234,13 @@ def main():
 
     cand_path = export_model(args.db, args.name, plan['candidate'],
                              '/tmp/promote-%s-v%d.nn'
-                             % (args.name, plan['candidate']))
+                             % (safe_name(args.name), plan['candidate']))
     topo, n_in, _ = nn_topology(cand_path)
     prev_path = None
     if plan['previous'] is not None:
         prev_path = export_model(args.db, args.name, plan['previous'],
                                  '/tmp/promote-%s-v%d.nn'
-                                 % (args.name, plan['previous']))
+                                 % (safe_name(args.name), plan['previous']))
     else:
         prev_path = cand_path
     resp = canary(args.orchestrate, cand_path, prev_path, topo, n_in,

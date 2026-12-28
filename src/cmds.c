@@ -2910,6 +2910,23 @@ training_cron (const char *path, const char *expr)
         printf ("  impossible d'écrire %s: %s\n", script, strerror (errno));
         return;
       }
+    /* SECURITY: PATH is user-supplied and lands inside a single-quoted
+       word of the generated script: escape every apostrophe
+       (' -> '\'' ) so a crafted --from FILE cannot break out of the
+       quoting when cron runs the script. */
+    char epath[2200];
+    size_t eo = 0;
+    for (const char *p = path; *p != '\0' && eo + 5 < sizeof epath; p++)
+      {
+        if (*p == '\'')
+          {
+            memcpy (epath + eo, "'\\''", 4);
+            eo += 4;
+          }
+        else
+            epath[eo++] = *p;
+      }
+    epath[eo] = '\0';
     fprintf (f,
              "#!/bin/sh\n"
              "# GNU AI — /entrainement cron (généré, ne pas éditer)\n"
@@ -2919,16 +2936,22 @@ training_cron (const char *path, const char *expr)
              "  printf '/entrainement --from %s --resume\\n' \"$BIN\" \\\n"
              "    --batch - --db /db 2>&1\n"
              "} >> %s 2>&1\n",
-             path, log);
+             epath, log);
     fclose (f);
     chmod (script, 0755);
 
     char cmd[4096];
+    char qexpr[300], qscript[200];
 
+    /* SECURITY: EXPR comes from the --cron argument and is interpolated
+       into a system() command: single-quote it with shell_quote() so a
+       ' in the cron expression cannot break out of the shell quoting. */
+    shell_quote (qexpr, sizeof qexpr, expr);
+    shell_quote (qscript, sizeof qscript, script);
     snprintf (cmd, sizeof cmd,
               "(crontab -l 2>/dev/null | grep -vF %s; "
               "echo '%s %s') | crontab - 2>/dev/null",
-              script, expr, script);
+              qscript, qexpr, qscript);
     if (system (cmd) != 0)
       {
         printf ("  crontab indisponible — script manuel: %s\n", script);
@@ -4173,8 +4196,10 @@ cmd_workflow (const char *sub, const char *arg)
                 script);
         return;
       }
-    /* The argument is passed as-is (the shell splits the words);
-       only apostrophes are escaped (' -> '\\''). */
+    /* The argument is passed as ONE single-quoted shell word: only
+       apostrophes are escaped (' -> '\\'') AND the whole argument is
+       enclosed in quotes, so metacharacters (; | & $ ( ) ` > <) in the
+       user text can never be interpreted by /bin/sh (injection). */
     char q[8192];
     size_t o = 0;
     for (const char *p = (arg != NULL) ? arg : ""; *p != '\0' && o < sizeof q - 5;
@@ -4190,7 +4215,7 @@ cmd_workflow (const char *sub, const char *arg)
       }
     q[o] = '\0';
     char cmd[16384];
-    snprintf (cmd, sizeof cmd, "python3 %s %s %s", script, sub, q);
+    snprintf (cmd, sizeof cmd, "python3 %s %s '%s'", script, sub, q);
     printf ("  $ launch_inference.py %s\n", sub);
     int rc = system (cmd);
     if (rc != 0)
@@ -4316,8 +4341,13 @@ db_get (const char *rest)
           }
         table[i] = '\0';
       }
-    char req[256];
-    snprintf (req, sizeof req, "{\"select\": \"%s\", \"limit\": 200}", table);
+    /* SECURITY: the table name is user input interpolated into the
+       JSON request sent to /db: JSON-escape it so a quote in
+       "/db get x\"..." cannot alter the request structure. */
+    char et[256];
+    char req[512];
+    json_escape (et, sizeof et, table);
+    snprintf (req, sizeof req, "{\"select\": \"%s\", \"limit\": 200}", et);
     static char resp[1024 * 1024];
     if (write_root_line (g_db, req, strlen (req)) != 0
         || read_root (g_db, resp, sizeof resp) < 0)

@@ -149,20 +149,36 @@ def heldout_split(ids, pairs):
     return train, held
 
 
+def safe_name(name):
+    """Filesystem-safe form of a model name (--name is user input and
+    used in /tmp output paths): no separators, no '..'."""
+    return ''.join(c if (c.isalnum() or c in '-_.') else '_'
+                   for c in str(name))[:64] or 'model'
+
+
 def load_prod_model(args, n_in, n_out):
     """The current prod model: max version of --name in the models table."""
     r = subprocess.run(
         ['psql', '-d', args.db, '-tA', '-c',
          "select version, payload from models "
-         "where name = '%s' order by version desc limit 1" % args.name],
+         # SECURITY: --name is user input: SQL-quote it with q().
+         "where name = '%s' order by version desc limit 1" % q(args.name)],
         capture_output=True, text=True, timeout=60)
     if r.returncode != 0 or not r.stdout.strip():
         return None, None, None
-    ver, pl = r.stdout.strip().split('|')
-    path = '/tmp/eval-prod-%s-%s.nn' % (args.name, ver)
+    try:
+        ver, pl = r.stdout.strip().split('|')
+        ver = int(ver)
+        bytes.fromhex(pl[2:] if pl.startswith('\\x') else pl)
+    except (ValueError, TypeError):
+        return None, None, None
+    path = '/tmp/eval-prod-%s-%d.nn' % (safe_name(args.name), ver)
     with open(path, 'wb') as f:
         f.write(bytes.fromhex(pl[2:] if pl.startswith('\\x') else pl))
-    return Net(path), int(ver), path
+    try:
+        return Net(path), ver, path
+    except ValueError:
+        return None, None, None
 
 
 def evaluate(cand, prod, args, n_in, n_out):
@@ -196,8 +212,10 @@ def record_eval(args, ppl, qa, a4, base_ver):
            " ppl_heldout, qa_score, a4_score, baseline_name,"
            " baseline_version, verdict) values "
            "('%s', %d, %s, %.10f, %.10f, %.10f, '%s', %s, '%s')"
-           % (args.name, args.version, args.curated if args.curated is not None else 'NULL',
-              ppl, qa, a4, args.name,
+           # SECURITY: --name is user input: SQL-quote it with q().
+           % (q(args.name), args.version,
+              args.curated if args.curated is not None else 'NULL',
+              ppl, qa, a4, q(args.name),
               base_ver if base_ver is not None else 'NULL', args.verdict))
     r = subprocess.run(['psql', '-d', args.db, '-tA', '-c', sql],
                        capture_output=True, text=True, timeout=60)
@@ -224,7 +242,10 @@ def main():
                     help='insert the result into /db eval_runs')
     args = ap.parse_args()
 
-    cand = Net(args.candidate)
+    try:
+        cand = Net(args.candidate)
+    except ValueError as e:
+        sys.exit('eval: %s' % e)
     n_in, n_out = cand.sizes[0], cand.sizes[-1]
     prod, base_ver, _ = (None, None, None)
     if not args.cache:

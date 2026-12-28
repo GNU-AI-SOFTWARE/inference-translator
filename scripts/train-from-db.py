@@ -441,27 +441,63 @@ def write_nn(path, sizes, mlp, train=None):
           % (path, len(out), ','.join(map(str, sizes)), tw), file=sys.stderr)
 
 
+# Sanity caps for a parsed .nn: a hostile/truncated file must never
+# drive huge allocations or out-of-bounds reads (see load_nn).
+NN_MAX_NEURONS = 1 << 16        # total neurons (potentials)
+NN_MAX_WEIGHTS = 4 << 20        # total synaptic weights
+
+
 def load_nn(path):
     """Parse a .nn file (v2 core layout, also found in v4/v5) and
     return (sizes, W, B).  Used by --init to resume training from a
-    previously emitted model (incremental training, phase 7.3)."""
-    data = open(path, 'rb').read()
-    magic, version = struct.unpack_from('<IH', data, 0)
-    if magic != NET_FILE_MAGIC:
-        raise ValueError('bad magic in %s' % path)
-    if version not in (NET_FILE_VERSION, NET_FILE_VERSION_BIO,
-                       NET_FILE_VERSION_TRAINED):
-        raise ValueError('unsupported .nn version %d in %s (sparse v3 is '
-                         'not a dense model)' % (version, path))
-    lc = data[6]
-    if not 2 <= lc <= MAX_LAYERS:
-        raise ValueError('bad layer count %d in %s' % (lc, path))
-    sizes = list(struct.unpack_from('<8H', data, 8)[:lc])
-    tn, tw, tb = struct.unpack_from('<QQQ', data, 38)
-    off = 62 + 8 * lc + 8 * max(0, lc - 1) + 8 * lc
-    off += 4 * tn                       # potentials
-    wflat = struct.unpack_from('<%df' % tw, data, off)
-    bflat = struct.unpack_from('<%df' % tb, data, off + 4 * tw)
+    previously emitted model (incremental training, phase 7.3).
+
+    Fail-closed on any malformed/hostile input: every field is
+    validated against the actual file size BEFORE any unpack, and
+    layer sizes/counts are capped, so a truncated or crafted .nn
+    raises a clean ValueError instead of a struct.error traceback or
+    an out-of-bounds read."""
+    try:
+        data = open(path, 'rb').read()
+    except OSError as e:
+        raise ValueError('cannot read %s: %s' % (path, e))
+    try:
+        if len(data) < 62:
+            raise ValueError('truncated .nn (%d bytes) in %s'
+                             % (len(data), path))
+        magic, version = struct.unpack_from('<IH', data, 0)
+        if magic != NET_FILE_MAGIC:
+            raise ValueError('bad magic in %s' % path)
+        if version not in (NET_FILE_VERSION, NET_FILE_VERSION_BIO,
+                           NET_FILE_VERSION_TRAINED):
+            raise ValueError('unsupported .nn version %d in %s (sparse v3 '
+                             'is not a dense model)' % (version, path))
+        lc = data[6]
+        if not 2 <= lc <= MAX_LAYERS:
+            raise ValueError('bad layer count %d in %s' % (lc, path))
+        sizes = list(struct.unpack_from('<8H', data, 8)[:lc])
+        if any(s == 0 for s in sizes):
+            raise ValueError('zero layer size in %s' % path)
+        tn, tw, tb = struct.unpack_from('<QQQ', data, 38)
+        # the declared counts must be consistent with the layer sizes
+        # and bounded, otherwise the file is crafted or corrupt
+        if tn != sum(sizes) or tb != sum(sizes[1:]):
+            raise ValueError('inconsistent neuron/bias counts in %s' % path)
+        if tw > sum(sizes[i] * sizes[i - 1] for i in range(1, lc)):
+            raise ValueError('inconsistent weight count %d in %s' % (tw, path))
+        if tn > NN_MAX_NEURONS or tw > NN_MAX_WEIGHTS or tb > NN_MAX_NEURONS:
+            raise ValueError('.nn too large in %s (tn=%d tw=%d tb=%d)'
+                             % (path, tn, tw, tb))
+        off = 62 + 8 * lc + 8 * max(0, lc - 1) + 8 * lc
+        off += 4 * tn                   # potentials
+        if off + 4 * tw + 4 * tb > len(data):
+            raise ValueError('truncated .nn payload in %s (need %d bytes, '
+                             'file has %d)' % (path, off + 4 * tw + 4 * tb,
+                                               len(data)))
+        wflat = struct.unpack_from('<%df' % tw, data, off)
+        bflat = struct.unpack_from('<%df' % tb, data, off + 4 * tw)
+    except struct.error as e:
+        raise ValueError('malformed .nn (%s) in %s' % (e, path))
     W, B = [], []
     k = 0
     for l in range(1, lc):
@@ -522,14 +558,32 @@ def main():
                     help='model name for --archive')
     args = ap.parse_args()
 
-    sizes = [int(s) for s in args.topology.split(',')]
+    try:
+        sizes = [int(s) for s in args.topology.split(',')]
+    except ValueError:
+        sys.exit('topology must be comma-separated integers')
     if len(sizes) < 2 or len(sizes) > 8:
         sys.exit('topology must have 2..8 layers')
+    # SECURITY/robustness: clamp each layer size and the total weight
+    # count so a hostile --topology (huge/negative values) cannot drive
+    # an unbounded allocation (OOM/hang) in MLP().
+    if any(s < 1 or s > 4096 for s in sizes):
+        sys.exit('topology layer sizes must be in 1..4096')
+    if sum(sizes[i] * sizes[i - 1] for i in range(1, len(sizes))) \
+            > NN_MAX_WEIGHTS:
+        sys.exit('topology too large (more than %d weights)' % NN_MAX_WEIGHTS)
+    if args.epochs < 0:
+        args.epochs = 0
+    if args.max_records < 0:
+        args.max_records = 0
     init_src = None
     if args.init:
         # --init wins over --topology: the previous model defines the
         # architecture the incremental pass must keep.
-        isizes, iW, iB = load_nn(args.init)
+        try:
+            isizes, iW, iB = load_nn(args.init)
+        except ValueError as e:
+            sys.exit('train: %s' % e)
         if isizes != sizes:
             print('# --init architecture %s overrides --topology %s'
                   % (','.join(map(str, isizes)), args.topology),
@@ -549,7 +603,10 @@ def main():
         sys.exit('no training pairs found (check /db or --cache)')
     mlp = MLP(sizes)
     if init_src:
-        _, iW, iB = load_nn(init_src)
+        try:
+            _, iW, iB = load_nn(init_src)
+        except ValueError as e:
+            sys.exit('train: %s' % e)
         mlp.W, mlp.B = iW, iB
         print('# resumed weights from %s (incremental training)'
               % init_src, file=sys.stderr)

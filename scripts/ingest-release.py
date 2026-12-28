@@ -113,16 +113,40 @@ def main():
         idx = json.load(open(idx_path))
     except (OSError, ValueError) as e:
         sys.exit('ingest: cannot read %s: %s' % (idx_path, e))
-    entries = [r for r in idx.get('releases', []) if r['name'] == args.repo]
+    releases = idx.get('releases', [])
+    if not isinstance(releases, list):
+        sys.exit('ingest: malformed %s: "releases" is not a list' % idx_path)
+    entries = []
+    for r in releases:
+        # index.json is attacker-controlled when the publish dir is
+        # served over HTTP: skip malformed entries instead of crashing.
+        if not isinstance(r, dict):
+            continue
+        try:
+            if r['name'] == args.repo:
+                entries.append(r)
+        except (KeyError, TypeError):
+            continue
     if not entries:
         sys.exit('ingest: no release for %s in %s' % (args.repo, idx_path))
     if args.version:
-        entries = [r for r in entries if r['version'] == args.version]
+        entries = [r for r in entries if r.get('version') == args.version]
         if not entries:
             sys.exit('ingest: version %s not found for %s'
                      % (args.version, args.repo))
-    rel = sorted(entries, key=lambda r: ver_key(r['version']))[-1]
-    art = os.path.join(args.dir, rel['artifact'])
+    rel = sorted(entries, key=lambda r: ver_key(r.get('version', '')))[-1]
+    for key in ('artifact', 'sha256', 'version'):
+        if key not in rel or not isinstance(rel[key], str):
+            sys.exit('ingest: malformed release entry in %s (missing %s)'
+                     % (idx_path, key))
+    # SECURITY: the artifact name comes from index.json (attacker-
+    # controlled over HTTP): it must be a plain file name inside
+    # --dir, never a path ('../', absolute, or containing '/').
+    artifact = rel['artifact']
+    if (not artifact or artifact in ('.', '..') or '/' in artifact
+            or '\\' in artifact or os.path.basename(artifact) != artifact):
+        sys.exit('ingest: refusing unsafe artifact name %r' % artifact)
+    art = os.path.join(args.dir, artifact)
     side = art + '.sha256'
     sig = art + '.sig'
     for p in (art, side):
@@ -131,7 +155,10 @@ def main():
 
     # 1. checksum: artifact vs sidecar vs manifest
     actual = sha256_file(art)
-    expected_side = open(side).read().split()[0].strip()
+    try:
+        expected_side = open(side).read().split()[0].strip()
+    except (OSError, IndexError) as e:
+        sys.exit('ingest: cannot read checksum sidecar %s: %s' % (side, e))
     if actual != expected_side or actual != rel['sha256']:
         record(args.db, args.repo, rel['version'], 'error',
                'sha256 mismatch: %s != %s' % (actual[:16], rel['sha256'][:16]))
