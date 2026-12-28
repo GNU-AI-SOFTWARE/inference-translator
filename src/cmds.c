@@ -309,6 +309,19 @@ dns_ensure_host (const char *url)
           }
     if (is_ip)
         return;                         /* IP literal: nothing to add */
+    /* The host is written verbatim into /etc/hosts below: only accept
+       the hostname charset, otherwise a URL like
+       "http://evil\n127.0.0.1 attacker/" could inject extra lines. */
+    if (host[0] == '\0')
+        return;
+    for (const char *p = host; *p != '\0'; p++)
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+              (*p >= '0' && *p <= '9') || *p == '.' || *p == '-'))
+          {
+            printf ("  DNS: hote %s rejeté (caractères invalides) — "
+                    "/etc/hosts inchangé\n", host);
+            return;
+          }
     char hosts[65536];
     ssize_t hn = 0;
     int fd = open ("/etc/hosts", O_RDONLY);
@@ -4054,7 +4067,12 @@ db_load_records (char *buf, size_t bufsz)
     const char *dbn = getenv ("INFERENCE_PSQL_DB");
     if (dbn == NULL || *dbn == '\0')
         dbn = "gnuai";
-    char cmd[384];
+    /* INFERENCE_PSQL_DB is environment-controlled: single-quote it as
+     * one shell word so it can never break out of the psql argument
+     * (command injection). */
+    char qdb[256];
+    shell_quote (qdb, sizeof qdb, dbn);
+    char cmd[512];
     /* The SQL role of the current user does not necessarily exist (root,
      * claire...): prefer the postgres user via sudo when possible,
      * otherwise psql directly. */
@@ -4063,12 +4081,12 @@ db_load_records (char *buf, size_t bufsz)
         snprintf (cmd, sizeof cmd,
                   "sudo -u postgres psql -d %s -tA -c \"select row_to_json(t) "
                   "from training_data t order by id desc limit 200000\" "
-                  "2>/dev/null", dbn);
+                  "2>/dev/null", qdb);
     else
         snprintf (cmd, sizeof cmd,
                   "psql -d %s -tA -c \"select row_to_json(t) from "
                   "training_data t order by id desc limit 200000\" "
-                  "2>/dev/null", dbn);
+                  "2>/dev/null", qdb);
     FILE *pp = popen (cmd, "r");
     if (pp == NULL)
         return -1;

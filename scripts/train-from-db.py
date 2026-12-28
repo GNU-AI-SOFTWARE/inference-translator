@@ -122,8 +122,13 @@ def pairs_from_record(rec, n_in, n_out):
     if isinstance(c, dict) and 'input' in c and 'output' in c:
         out = c['output']
         if isinstance(out, list) and len(out) == n_out:
-            pairs.append((text_to_vec(str(c['input']), n_in),
-                          [float(x) for x in out]))
+            try:
+                out_vec = [float(x) for x in out]
+            except (ValueError, TypeError):
+                return pairs        # non-numeric output: skip the record
+            if any(not math.isfinite(v) for v in out_vec):
+                return pairs        # NaN/inf output: skip the record
+            pairs.append((text_to_vec(str(c['input']), n_in), out_vec))
         return pairs
     if isinstance(c, str) and 'goal:' in c and 'answer:' in c:
         # world-agent transcript (agent://run-N): goal -> final answer
@@ -195,7 +200,13 @@ def peek_output_width(args):
         except (ValueError, TypeError):
             continue
         if isinstance(c, dict) and isinstance(c.get('output'), list):
-            return len(c['output'])
+            out = c['output']
+            # only trust the width when every element is a finite number
+            try:
+                if all(math.isfinite(float(x)) for x in out):
+                    return len(out)
+            except (ValueError, TypeError):
+                pass
     return None
 
 
@@ -595,6 +606,15 @@ def main():
     # is resized to W (the --topology last value is only a default).
     w = peek_output_width(args)
     if w is not None and w != sizes[-1]:
+        # keep the data-driven override inside the same caps as
+        # --topology so a hostile record cannot drive an unbounded
+        # allocation in MLP()
+        if not 1 <= w <= 4096:
+            sys.exit('data output width %d out of range 1..4096' % w)
+        if sum(sizes[i] * sizes[i - 1] for i in range(1, len(sizes) - 1)) \
+                + sizes[-2] * w > NN_MAX_WEIGHTS:
+            sys.exit('data output width %d exceeds the %d weight cap'
+                     % (w, NN_MAX_WEIGHTS))
         print('# output width %d inferred from the data (topology last '
               'layer %d overridden)' % (w, sizes[-1]), file=sys.stderr)
         sizes[-1] = w
