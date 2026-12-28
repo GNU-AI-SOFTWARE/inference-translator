@@ -28,20 +28,20 @@
 import argparse
 #
 # ---------------------------------------------------------------------
-#  NOTE DU DÉVELOPPEUR (style Delannoy)
+#  DEVELOPER NOTE (Delannoy style)
 # ---------------------------------------------------------------------
-#  Rôle de ce script : ingérer une release publiée en vérifiant AVANT
-#  TOUT le checksum sha256 (sidecar + manifeste index.json) puis la
-#  signature détachée .sig quand elle existe.
+#  Role of this script: ingest a published release after verifying FIRST
+#  the sha256 checksum (sidecar + index.json manifest) then the detached
+#  .sig signature when it exists.
 #
-#  Politique de signature (fail-closed, audit) :
-#    - un .sig présent sans RELEASE_PUBKEY utilisable = REJET (rc=4) ;
-#    - une release sans .sig = REJET sauf --allow-unsigned (ou
-#      RELEASE_ALLOW_UNSIGNED=1), réservé aux fixtures de test ;
-#    - le tri des versions est sémantique (0.10.0 > 0.9.0), jamais
-#      lexicographique ;
-#    - repo/version viennent de index.json (contrôlé par l'attaquant si
-#      le répertoire est servi en HTTP) : ils sont échappés SQL (q()).
+#  Signature policy (fail-closed, audit):
+#    - a .sig present without a usable RELEASE_PUBKEY = REJECT (rc=4);
+#    - a release without .sig = REJECT unless --allow-unsigned (or
+#      RELEASE_ALLOW_UNSIGNED=1), reserved for test fixtures;
+#    - version sorting is semantic (0.10.0 > 0.9.0), never
+#      lexicographic;
+#    - repo/version come from index.json (attacker-controlled if
+#      the directory is served over HTTP): they are SQL-escaped (q()).
 # ---------------------------------------------------------------------
 import argparse
 import hashlib

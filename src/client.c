@@ -70,13 +70,13 @@ time_t g_start;                          /* client session start (uptime) */
 
 char g_buf[INF_PROMPT_MAX];      /* prompt being composed */
 size_t g_blen;
-char g_draft_path[4096] = "";     /* brouillon persistant du buffer */
-char g_prev[INF_PROMPT_MAX] = ""; /* dernier prompt (chaînage logique) */
+char g_draft_path[4096] = "";     /* persistent buffer draft */
+char g_prev[INF_PROMPT_MAX] = ""; /* last prompt (logical chaining) */
 static char g_prev_path[4096] = "";
 
-/* Charge le brouillon dans g_buf (si le buffer est vide) : permet de
- * transférer le texte saisi dans /editor d'un processus client à
- * l'autre (mode hôte one-shot), puis à /submit. */
+/* Load the draft into g_buf (if the buffer is empty): lets the text typed
+ * in /editor be carried over from one client process to the next (host
+ * one-shot mode), then submitted with /submit. */
 void
 inf_draft_load (void)
 {
@@ -105,7 +105,7 @@ inf_draft_load (void)
     g_buf[g_blen] = '\0';
 }
 
-/* Sauvegarde le buffer courant comme brouillon à la sortie du process. */
+/* Save the current buffer as a draft when the process exits. */
 void
 inf_draft_save_atexit (void)
 {
@@ -119,7 +119,7 @@ inf_draft_save_atexit (void)
     close (fd);
 }
 
-/* Charge le dernier prompt soumis (chaînage) depuis $INFERENCE_PREV. */
+/* Load the last submitted prompt (chaining) from $INFERENCE_PREV. */
 void
 inf_prev_load (void)
 {
@@ -145,7 +145,7 @@ inf_prev_load (void)
     g_prev[n] = '\0';
 }
 
-/* Mémorise le dernier prompt (chaînage) et le persiste immédiatement. */
+/* Remember the last prompt (chaining) and persist it immediately. */
 void
 inf_prev_set (const char *p)
 {
@@ -412,9 +412,9 @@ handle_line (const char *line, size_t llen, bool escaped)
              * of being silently buffered for /submit. */
             if (llen > 0)
               {
-                /* Chaînage logique et évolutif : le nouveau prompt
-                 * reprend le précédent, le processus continue là où il
-                 * s'était arrêté. */
+                /* Logical, evolving chaining: the new prompt picks up
+                 * the previous one, the process continues where it
+                 * left off. */
                 char combined[INF_PROMPT_MAX];
                 if (g_prev[0] != '\0')
                     snprintf (combined, sizeof combined, "%s\n%s", g_prev, line);
@@ -422,9 +422,9 @@ handle_line (const char *line, size_t llen, bool escaped)
                     snprintf (combined, sizeof combined, "%s", line);
                 cmd_reply (combined);
                 inf_prev_set (combined);
-                /* le buffer courant garde la ligne tapée (le chaînage ne
-                 * sert que de contexte à /reply) : /submit écrit le buffer
-                 * composé, pas l'historique chaîné */
+                /* the current buffer keeps the typed line (chaining is
+                 * only context for /reply): /submit writes the composed
+                 * buffer, not the chained history */
                 if (g_blen + llen + 1 < INF_PROMPT_MAX)
                   {
                     memcpy (g_buf + g_blen, line, llen);
@@ -640,9 +640,9 @@ main (int argc, char **argv)
           }
       }
 
-    /* Brouillon persistant du buffer : reprendre le texte laissé par une
-     * invocation précédente (ex. texte saisi dans /editor en mode hôte
-     * one-shot, à soumettre ensuite par /submit). */
+    /* Persistent buffer draft: resume the text left by a previous
+     * invocation (e.g. text typed in /editor in host one-shot mode,
+     * to be submitted afterwards with /submit). */
     inf_draft_load ();
     atexit (inf_draft_save_atexit);
     inf_prev_load ();

@@ -28,16 +28,16 @@ extern size_t g_blen;
 extern char g_draft_path[4096];
 extern char g_prev[INF_PROMPT_MAX];
 
-/* Brouillon persistant du buffer de prompt ($INFERENCE_DRAFT ou
- * ~/.inference-draft) : chargé au démarrage, sauvegardé à la sortie.
- * Indispensable en mode hôte one-shot (un processus client par ligne)
- * pour que le texte saisi dans /editor soit repris par /submit. */
+/* Persistent prompt-buffer draft ($INFERENCE_DRAFT or
+ * ~/.inference-draft): loaded at startup, saved at exit.
+ * Essential in host one-shot mode (one client process per line)
+ * so that text typed in /editor is picked up again by /submit. */
 void inf_draft_load (void);
 void inf_draft_save_atexit (void);
 
-/* Chaînage logique des prompts : g_prev = dernier prompt soumis/répondu,
- * persisté dans $INFERENCE_PREV (~/.inference-prev) pour survivre aux
- * processus one-shot.  Chaque nouveau prompt reprend le précédent. */
+/* Logical chaining of prompts: g_prev = last prompt submitted/answered,
+ * persisted in $INFERENCE_PREV (~/.inference-prev) to survive across
+ * one-shot processes.  Each new prompt picks up the previous one. */
 void inf_prev_load (void);
 void inf_prev_set (const char *p);
 
@@ -85,7 +85,7 @@ void cmd_training (const char *arg);
 void cmd_hf (const char *arg);
 void cmd_db (const char *arg);
 void cmd_code (const char *arg);
-/* Workflow GTD: délègue à ~/launch_inference.py (sub = inbox|projet|...) */
+/* GTD workflow: delegates to ~/launch_inference.py (sub = inbox|project|...) */
 void cmd_workflow (const char *sub, const char *arg);
 void db_store_and_report (const char *rec);
 

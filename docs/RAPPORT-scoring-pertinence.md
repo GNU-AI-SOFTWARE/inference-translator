@@ -1,196 +1,193 @@
-# Rapport technique — Revue du scoring de pertinence (`/reply`, `/db search`)
+# Technical report — Relevance scoring review (`/reply`, `/db search`)
 
-**Auteur** : revue de code, branche inference-translator
-**Date** : 2026-12-22
-**Périmètre** : `inference-translator/src/{cmds.c,training.c,client.c,history.c}`,
+**Author**: code review, inference-translator branch
+**Date**: 2026-12-22
+**Scope**: `inference-translator/src/{cmds.c,training.c,client.c,history.c}`,
 `orchestrator-translator/src/orchestrate.c` (cosine A4), `data-base-translator/src/`
-(schéma + persistance), `inference-translator/hurd-vm/launch_inference_host.sh`.
-**Problème constaté** : le matching retourne souvent la mauvaise entrée
-(`db_search` / `cmd_reply` ancrent la réponse sur un mauvais enregistrement).
+(schema + persistence), `inference-translator/hurd-vm/launch_inference_host.sh`.
+**Problem observed**: matching often returns the wrong entry
+(`db_search` / `cmd_reply` anchor the answer on a wrong record).
 
 ---
 
-## 1. Pipeline de matching : trace d'appel
+## 1. Matching pipeline: call trace
 
 ```
 /reply [q]            client.c:375  -> cmd_reply(arg)            cmds.c:1798
-/db search MOT...     cmds.c:4191   -> db_search(rest)           cmds.c:3893
+/db search WORD...   cmds.c:4191   -> db_search(rest)           cmds.c:3893
 /code [lang] q        cmds.c:~2170  -> inf_training_search_list  cmds.c:2181
         |
         v
  db_source(buf)                          cmds.c:3881
-   = db_load_records()  (translator /db : {"select":{"table":"training_data","limit":100000}}
-                         ou repli psql row_to_json)  cmds.c:3820
-   = load_training_cache() (fichier NDJSON local $INFERENCE_TRAINING) en fallback
+   = db_load_records()  (/db translator: {"select":{"table":"training_data","limit":100000}}
+                         or psql row_to_json fallback)  cmds.c:3820
+   = load_training_cache() (local NDJSON file $INFERENCE_TRAINING) as fallback
         |
         v
- inf_training_search        training.c:229   (1 meilleur record, pour /reply)
- inf_training_search_list   training.c:381   (top-k, pour /db search et /code)
- inf_training_answer        training.c:489   (extraction de phrases, fallback /reply)
+ inf_training_search        training.c:229   (1 best record, for /reply)
+ inf_training_search_list   training.c:381   (top-k, for /db search and /code)
+ inf_training_answer        training.c:489   (sentence extraction, /reply fallback)
         |
         v
  scoring = training_score_idf()  training.c:207
-           + boosts heuristiques "code" (+5) / "gpt:" (+2)  training.c:253-280
+           + heuristic boosts "code" (+5) / "gpt:" (+2)  training.c:253-280
 ```
 
-Le « cosine » mentionné dans le ticket est celui de l'orchestrateur
-(`orc_cosine`, `orchestrate.c:938`) : c'est la similarité cosinus entre vecteurs
-de **sortie de neurones** (score A4 d'une instance vs l'agrégat), pas un scoring
-textuel. Le retrieval documentaire, lui, n'utilise **aucun** cosinus : c'est une
-somme d'IDF binaire sur sous-chaînes. `inf_text_to_vector` (`neuron.c:131`) est un
-histogramme d'octets — un « embedding » de secours paresseux, insensible à l'ordre
-des mots, qui ne peut pas remplacer un vrai scoring sémantique.
+The "cosine" mentioned in the ticket is the orchestrator's
+(`orc_cosine`, `orchestrate.c:938`): it is the cosine similarity between
+**neuron output** vectors (instance A4 score vs the aggregate), not a
+textual scoring. Document retrieval uses **no** cosine at all: it is a
+binary IDF sum over substrings. `inf_text_to_vector` (`neuron.c:131`) is a
+byte histogram — a lazy fallback "embedding", insensitive to word order,
+which cannot replace real semantic scoring.
 
 ---
 
-## 2. Algorithme actuel, ligne par ligne
+## 2. Current algorithm, line by line
 
 ### 2.1 `collect_query_words` (training.c:135)
-- Découpe la requête sur tout ce qui n'est pas `[a-zA-Z]` ou octet `>= 0x80`,
-  passe en minuscules **ASCII seulement**, garde les mots de `len >= 3`,
-  dédoublonne, max 32 mots de 64 octets.
-- Conséquences : « ia » (2 lettres) est ignoré ; « c », « go », « r » ignorés ;
-  pas de stopwords ; pas de stemming ; les majuscules accentuées (É) ne passent
-  pas en minuscules.
+- Splits the query on anything that is not `[a-zA-Z]` or byte `>= 0x80`,
+  lowercases **ASCII only**, keeps words of `len >= 3`, deduplicates, max 32
+  words of 64 bytes.
+- Consequences: "ia" (2 letters) is ignored; "c", "go", "r" ignored; no
+  stopwords; no stemming; accented uppercase (É) is not lowercased.
 
-### 2.2 `count_df` (training.c:176) — passe 1
-Pour chaque ligne NDJSON : extrait le champ `content` (JSON), le duplique en
-minuscules, puis **`strstr(low, words[i])`** pour chaque mot de la requête.
-`df[i]` = nombre de documents où le mot apparaît **comme sous-chaîne**.
+### 2.2 `count_df` (training.c:176) — pass 1
+For each NDJSON line: extract the `content` field (JSON), duplicate it in
+lowercase, then **`strstr(low, words[i])`** for each query word.
+`df[i]` = number of documents where the word appears **as a substring**.
 
-### 2.3 `training_score_idf` (training.c:207) — passe 2
+### 2.3 `training_score_idf` (training.c:207) — pass 2
 ```
-score(doc) = Σ_i  [ words[i] sous-chaîne de content ]  ×  N / df[i]
+score(doc) = Σ_i  [ words[i] substring of content ]  ×  N / df[i]
 ```
-- Présence binaire (pas de tf), IDF **sans logarithme** et sans lissage,
-  pas de normalisation par la longueur du document, pas de normalisation par
-  la longueur de la requête.
-- Boosts : si la requête contient `code|python|fonction|function|script|programme`,
-  +5 si le contenu contient `def |```|import |class `, +2 si `\ngpt:`.
-- Argmax avec `sc > best` strict : **à égalité, le premier arrivé (le plus ancien
-  dans le fichier) gagne**.
+- Binary presence (no tf), IDF **without logarithm** and without smoothing,
+  no normalization by document length, no normalization by query length.
+- Boosts: if the query contains `code|python|fonction|function|script|programme`,
+  +5 if the content contains `def |```|import |class `, +2 if `\ngpt:`.
+- Argmax with strict `sc > best`: **on ties, the first one (the oldest in the
+  file) wins**.
 
 ### 2.4 `inf_training_search_list` (training.c:381)
-Même score ; collecte les hits `s > 0` **mais la boucle s'arrête dès
-`hits == max_hits`** (`while (*p != '\0' && hits < max_hits)`) : le « top-k » est
-en réalité « les k premiers documents matchants dans l'ordre du fichier »,
-triés ensuite. Sur un cache de 57 Mo (~milliers de records), tout document
-pertinent situé après les k premiers matchs n'est **jamais scoré**.
+Same score; collects hits `s > 0` **but the loop stops as soon as
+`hits == max_hits`** (`while (*p != '\0' && hits < max_hits)`): the "top-k"
+is in reality "the first k matching documents in file order", sorted
+afterwards. On a 57 MB cache (~thousands of records), any relevant document
+located after the first k matches is **never scored**.
 
 ### 2.5 `inf_training_answer` (training.c:489)
-Découpe en « phrases » sur `. ! ?` (casse le code : `3.14`, `os.path`, `...`),
-retient les 8 meilleures phrases distinctes au même score IDF, jointes.
-Préfère la partie `gpt:` du contenu via `strstr(content, "\ngpt:")`.
+Splits into "sentences" on `. ! ?` (breaks code: `3.14`, `os.path`, `...`),
+keeps the 8 best distinct sentences at the same IDF score, joined.
+Prefers the `gpt:` part of the content via `strstr(content, "\ngpt:")`.
 
 ### 2.6 `cmd_reply` (cmds.c:1798)
-`inf_training_search` choisit **un seul** record ; la réponse affichée est la
-partie `gpt:` de ce record (ou le fallback neurone + `inf_reply_prompt`).
-Si le record ancre est faux, toute la réponse est fausse — pas de re-ranking,
-pas d'agrégation multi-documents.
+`inf_training_search` picks **a single** record; the displayed answer is
+the `gpt:` part of that record (or the neuron fallback + `inf_reply_prompt`).
+If the anchor record is wrong, the whole answer is wrong — no re-ranking,
+no multi-document aggregation.
 
 ---
 
-## 3. Défauts constatés (par ordre de gravité)
+## 3. Observed defects (by order of severity)
 
-| # | Défaut | Où | Impact |
-|---|--------|-----|--------|
-| B1 | **Top-k tronqué par l'ordre du fichier** : arrêt à `hits == max_hits` avant scoring complet | training.c:399 (`while (*p != '\0' && hits < max_hits)`) | **Bug bloquant.** Le meilleur document peut être absent de la liste retournée (démontré §5-D). |
-| B2 | **Sous-chaîne au lieu de mot** : `strstr` matche `art` dans `start`, `party`, `départ` | training.c:186, 216 | Faux positifs massifs ; df gonflé pour les radicaux courts. |
-| B3 | **IDF linéaire `N/df` sans log** : un hapax (df=1) rapporte `N`, écrase tous les autres termes | training.c:216 | Un mot rare absurde (hash, URL, faute) fait gagner n'importe quel document. |
-| B4 | **Pas de tf, pas de saturation, pas de normalisation longueur** | training.c:216 | Égalité fréquente entre docs courts pertinents et longs bruités ; à égalité le plus ancien gagne (biais d'ordre). |
-| B5 | **Boosts heuristiques codés en dur** (+5/+2) déclenchés par sous-chaîne sur la requête | training.c:259-280 | « code » dans « decode » déclenche le boost ; brittle, non calibré. |
-| B6 | Score dépendant du **nombre de mots de la requête** (somme non normalisée) | training.c:216 | Scores non comparables entre requêtes ; requêtes longues biaisées. |
-| B7 | **Deux passes plein-texte** `strstr` sur tout le cache × nw mots, avec `malloc` + lowercasing de chaque contenu à chaque passage | training.c:176-226 | O(2·Σ\|content\|·nw) par requête ; lent sur 57 Mo (plusieurs secondes), et re-fait à chaque `/reply`. |
-| B8 | Pas de stopwords, pas de stemming, min len 3, max 32 mots, casse ASCII seule | training.c:135-168 | « les », « des », « est » polluent ; « ia » ignoré ; « chercher » ≠ « cherche ». |
-| B9 | Découpe de phrases sur `. ! ?` casse le code et les nombres | training.c:520-530 | `inf_training_answer` retourne des fragments de code mutilés. |
-| B10 | **~860 Ko de buffers sur la pile** dans `inf_training_search` (`line[300000]`, `bestline[300000]`, `content[262144]`) | training.c:237-241 | `inf_training_answer` a dû passer en `static` pour les threads Hurd à petite pile ; `inf_training_search` et `_list` sont toujours sur la pile → risque de stack overflow sur le demuxer Hurd. |
-| B11 | Champ unique `content` ; les records `/entrainement` stockent `{"input":..,"output":[..]}` en JSON brut dans `content` | cmds.c:1826, training.c:181 | Le scoring tokenise du JSON échappé, pas du texte. |
-| B12 | Tie-break « premier arrivé » | training.c:283 (`sc > best`) | Biais systématique vers les enregistrements les plus anciens. |
+| # | Defect | Where | Impact |
+|---|--------|-------|--------|
+| B1 | **Top-k truncated by file order**: stop at `hits == max_hits` before full scoring | training.c:399 (`while (*p != '\0' && hits < max_hits)`) | **Blocking bug.** The best document may be absent from the returned list (shown §5-D). |
+| B2 | **Substring instead of word**: `strstr` matches `art` in `start`, `party`, `départ` | training.c:186, 216 | Massive false positives; df inflated for short stems. |
+| B3 | **Linear IDF `N/df` without log**: a hapax (df=1) earns `N`, crushing all other terms | training.c:216 | Any absurd rare word (hash, URL, typo) makes any document win. |
+| B4 | **No tf, no saturation, no length normalization** | training.c:216 | Frequent ties between short relevant docs and long noisy ones; on ties the oldest wins (order bias). |
+| B5 | **Hard-coded heuristic boosts** (+5/+2) triggered by substring on the query | training.c:259-280 | "code" in "decode" triggers the boost; brittle, uncalibrated. |
+| B6 | Score dependent on the **number of query words** (unnormalized sum) | training.c:216 | Scores not comparable across queries; long queries biased. |
+| B7 | **Two full-text passes** `strstr` over the whole cache × nw words, with `malloc` + lowercasing of each content at each pass | training.c:176-226 | O(2·Σ\|content\|·nw) per query; slow on 57 MB (several seconds), and redone on each `/reply`. |
+| B8 | No stopwords, no stemming, min len 3, max 32 words, ASCII-only case folding | training.c:135-168 | "les", "des", "est" pollute; "ia" ignored; "chercher" ≠ "cherche". |
+| B9 | Sentence splitting on `. ! ?` breaks code and numbers | training.c:520-530 | `inf_training_answer` returns mutilated code fragments. |
+| B10 | **~860 KB of stack buffers** in `inf_training_search` (`line[300000]`, `bestline[300000]`, `content[262144]`) | training.c:237-241 | `inf_training_answer` had to go `static` for small-stack Hurd threads; `inf_training_search` and `_list` are still on the stack → stack overflow risk on the Hurd demuxer. |
+| B11 | Single `content` field; `/entrainement` records store `{"input":..,"output":[..]}` as raw JSON in `content` | cmds.c:1826, training.c:181 | Scoring tokenizes escaped JSON, not text. |
+| B12 | Tie-break "first come" | training.c:283 (`sc > best`) | Systematic bias toward the oldest records. |
 
-Aucun de ces points n'est un bug de fuite de secret, mais B10 est un risque de
-sécurité opérationnelle (crash sur petite pile), et la non-prise en compte du
-champ `source_url`/titre empêche tout boost de champ (titre > contenu).
-
----
-
-## 4. Pourquoi « la mauvaise entrée » est retournée : synthèse causale
-
-1. **B1** : `/db search` et `/code` ne voient que les 50/20 premiers matchs du
-   fichier — sur un gros cache, la bonne entrée est souvent hors du top-k.
-2. **B2+B3** : un document contenant un hapax de la requête (URL, identifiant,
-   mot rare) empoche `N` points et bat un document contenant pourtant tous les
-   bons mots sémantiques.
-3. **B4+B12** : à score égal, le plus vieux record gagne — le cache étant
-   append-only, c'est quasi-systématiquement un vieux document générique.
-4. **B5** : le boost +5 « code » se déclenche sur n'importe quelle requête
-   contenant « code » en sous-chaîne et favorise les gros blocs de code anciens.
-5. Dans `cmd_reply`, un seul record ancre toute la réponse (§2.6) : une seule
-   erreur de ranking = réponse fausse, sans filet.
+None of these is a secret-leak bug, but B10 is an operational security
+risk (crash on small stack), and ignoring the `source_url`/title field
+prevents any field boost (title > content).
 
 ---
 
-## 5. Démonstration numérique (simulation fidèle du code actuel vs BM25)
+## 4. Why "the wrong entry" is returned: causal synthesis
 
-Corpus jouet, requête testée, rangs produits par une ré-implémentation fidèle de
-`training_score_idf` (sous-chaînes, `N/df`, binaire) et par BM25 (k1=1.5, b=0.75,
-tokenisation sur frontières de mots) :
+1. **B1**: `/db search` and `/code` only see the first 50/20 matches of the
+   file — on a large cache, the right entry is often outside the top-k.
+2. **B2+B3**: a document containing a hapax of the query (URL, identifier,
+   rare word) pockets `N` points and beats a document that actually contains
+   all the good semantic words.
+3. **B4+B12**: on equal score, the oldest record wins — the cache being
+   append-only, that is almost systematically an old generic document.
+4. **B5**: the +5 "code" boost triggers on any query containing "code" as
+   a substring and favors old large code blocks.
+5. In `cmd_reply`, a single record anchors the whole answer (§2.6): one
+   ranking error = wrong answer, no safety net.
+
+---
+
+## 5. Numerical demonstration (faithful simulation of the current code vs BM25)
+
+Toy corpus, tested query, ranks produced by a faithful re-implementation
+of `training_score_idf` (substrings, `N/df`, binary) and by BM25 (k1=1.5,
+b=0.75, tokenization on word boundaries):
 
 ```
-A) requête "art" ; D1=galerie/art/peinture, D2="start-up party", D3="départ arterial"
-   IDF actuel : D1(1.00) = D2(1.00) = D3(1.00)   <- égalité, D2/D3 faux positifs (sous-chaîne)
+A) query "art"; D1=galerie/art/peinture, D2="start-up party", D3="départ arterial"
+   current IDF: D1(1.00) = D2(1.00) = D3(1.00)   <- tie, D2/D3 false positives (substring)
    BM25       : D1(0.96) > D2(0) = D3(0)
 
-B) requête "mergesort zzyzx27" ; D1,D2 = vrais docs mergesort, D3 = "zzyzx27 mergesort"
-   IDF actuel : D3(4.00) > D1(1.00) = D2(1.00)   <- l'hapax zzyzx27 (df=1 -> +N) fait gagner D3
-   BM25       : D3(1.66) > D1(0.11) = D2(0.11)  <- BM25 compresse aussi, mais la tf et la
-                                                     longueur pénalisent moins brutalement;
-                                                     avec requête réelle (plusieurs bons mots), D1/D2 gagnent
-C) requête "mergesort complexité" ; D1 court (2 mots utiles), D2 long (40 mots de remplissage + les 2 mêmes mots)
-   IDF actuel : D1(2.00) = D2(2.00)               <- égalité -> premier arrivé gagne
-   BM25       : D1(0.64) > D2(0.25)               <- normalisation longueur
+B) query "mergesort zzyzx27"; D1,D2 = real mergesort docs, D3 = "zzyzx27 mergesort"
+   current IDF: D3(4.00) > D1(1.00) = D2(1.00)   <- the hapax zzyzx27 (df=1 -> +N) makes D3 win
+   BM25       : D3(1.66) > D1(0.11) = D2(0.11)  <- BM25 also compresses, but tf and
+                                                     length penalize less brutally;
+                                                     with a real query (several good words), D1/D2 win
+C) query "mergesort complexité"; D1 short (2 useful words), D2 long (40 padding words + the same 2 words)
+   current IDF: D1(2.00) = D2(2.00)               <- tie -> first come wins
+   BM25       : D1(0.64) > D2(0.25)               <- length normalization
 
-D) top-k tronqué (boucle fidèle de inf_training_search_list, max_hits=50, 61 docs) :
-   60 docs factices contenant "alpha" (score 1), la cible D61 en dernier
-   (score 123 grâce à "cible"/"mergesort", df=1) :
-   -> 50 premiers hits collectés (indices 0..49), meilleur retenu = D1(1)
-      vrai meilleur = D61(123) : JAMAIS SCANNÉ, absent du top-k retourné.
+D) truncated top-k (faithful loop of inf_training_search_list, max_hits=50, 61 docs):
+   60 dummy docs containing "alpha" (score 1), the target D61 last
+   (score 123 thanks to "cible"/"mergesort", df=1):
+   -> 50 first hits collected (indices 0..49), best kept = D1(1)
+      true best = D61(123): NEVER SCANNED, absent from the returned top-k.
 ```
 
 ---
 
-## 6. Métriques proposées
+## 6. Proposed metrics
 
-### 6.1 Court terme (drop-in, pur C23) : **BM25 + index inversé**
+### 6.1 Short term (drop-in, pure C23): **BM25 + inverted index**
 
-Remplacer `training_score_idf` par BM25 avec tokenisation correcte :
+Replace `training_score_idf` with BM25 with proper tokenization:
 
 ```
-idf(t)  = log(1 + (N - df + 0.5) / (df + 0.5))          (BM25+ / Robertson, jamais négatif)
+idf(t)  = log(1 + (N - df + 0.5) / (df + 0.5))          (BM25+ / Robertson, never negative)
 score(q,d) = Σ_t∈q  idf(t) · tf(t,d)·(k1+1) / ( tf(t,d) + k1·(1 - b + b·|d|/avgdl) )
 k1 = 1.5, b = 0.75
 ```
 
-- **Tokenisation** : frontières sur `isalnum` + octets `>= 0x80` (UTF-8), minuscules
-  UTF-8 (gérer À-Þ), min len 3, stoplist FR/EN courte (~50 mots), stemming léger
-  optionnel (suffixe `s/x/ent` français) — mais BM25 tolère déjà bien l'absence
-  de stemming.
-- **Index inversé** construit en UNE passe sur le NDJSON à chaque requête (ou
-  caché tant que le cache ne change pas — invalidation sur `checksum` du dernier
-  record / mtime du fichier) : `mot -> [(doc_id, tf)]`, plus `|d|` et `avgdl`.
-  Le scoring ne touche alors que les documents contenant ≥ 1 terme de la
-  requête : complexité O(Σ postings) au lieu de O(Σ|content|·nw).
-- **Top-k correct** : heap min de taille k (ou collecte complète + sélection),
-  jamais d'arrêt précoce à la lecture. Corrige B1.
-- **Tie-break déterministe** : score desc, puis `|d|` asc (préférer le doc court),
-  puis `id` desc (préférer le plus récent). Corrige B12.
-- **Boosts de champ** : poids ×3 sur les matchs dans `source_url`/titre,
-  ×1.2 dans la partie `gpt:` ; remplacer les +5/+2 codés en dur par une
-  détection d'intent (code vs question) qui pondère les champs, pas le score brut.
-- **Requête** : normaliser la somme par `sqrt(nw)` ou utiliser BM25 standard
-  (déjà indépendant de nw via l'idf) ; supporter les phrases entre guillemets
-  (boost de proximité).
+- **Tokenization**: boundaries on `isalnum` + bytes `>= 0x80` (UTF-8),
+  UTF-8 lowercasing (handle À-Þ), min len 3, short FR/EN stoplist (~50
+  words), optional light stemming (French suffix `s/x/ent`) — but BM25
+  already tolerates the absence of stemming well.
+- **Inverted index** built in ONE pass over the NDJSON at each query (or
+  cached while the cache does not change — invalidation on the `checksum`
+  of the last record / file mtime): `word -> [(doc_id, tf)]`, plus `|d|` and
+  `avgdl`. Scoring then only touches documents containing ≥ 1 query term:
+  complexity O(Σ postings) instead of O(Σ|content|·nw).
+- **Correct top-k**: min-heap of size k (or full collection + selection),
+  never an early stop while reading. Fixes B1.
+- **Deterministic tie-break**: score desc, then `|d|` asc (prefer the short
+  doc), then `id` desc (prefer the most recent). Fixes B12.
+- **Field boosts**: weight ×3 on matches in `source_url`/title, ×1.2 in the
+  `gpt:` part; replace the hard-coded +5/+2 with an intent detection (code
+  vs question) that weights fields, not the raw score.
+- **Query**: normalize the sum by `sqrt(nw)` or use standard BM25 (already
+  independent of nw via idf); support quoted phrases (proximity boost).
 
-Esquisse C23 (style du projet : `constexpr`, `static_assert`, `[[nodiscard]]`) :
+C23 sketch (project style: `constexpr`, `static_assert`, `[[nodiscard]]`):
 
 ```c
 constexpr double BM25_K1 = 1.5;
@@ -198,12 +195,12 @@ constexpr double BM25_B  = 0.75;
 constexpr size_t TOK_MAX = 64, QWORDS_MAX = 32, TOPK_MAX = 64;
 
 struct bm25_index {
-    /* index inversé : hachage ouvert, mot -> postings */
+    /* inverted index: open hashing, word -> postings */
     struct posting { uint32_t doc; uint32_t tf; } *post;
-    size_t *off, *npost;          /* par seau */
+    size_t *off, *npost;          /* per bucket */
     char (*terms)[TOK_MAX];
     size_t nterms;
-    uint32_t *doclen;             /* |d| en tokens */
+    uint32_t *doclen;             /* |d| in tokens */
     double avgdl;
     uint32_t ndocs;
 };
@@ -214,107 +211,108 @@ struct bm25_index {
 }
 ```
 
-(implémentation complète à livrer dans `training.c`, en gardant
-`inf_training_search*` signatures pour ne pas casser `cmds.c`).
+(full implementation to be delivered in `training.c`, keeping the
+`inf_training_search*` signatures so as not to break `cmds.c`).
 
-### 6.2 Moyen terme : pushdown PostgreSQL (FTS)
+### 6.2 Medium term: PostgreSQL pushdown (FTS)
 
-Le schéma est gelé mais **additif** (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
-est déjà pratiqué, storage.c:263-306). Ajouter :
+The schema is frozen but **additive** (`ALTER TABLE ... ADD COLUMN IF NOT
+EXISTS` is already practiced, storage.c:263-306). Add:
 
 ```sql
 ALTER TABLE training_data ADD COLUMN IF NOT EXISTS tsv tsvector;
 UPDATE training_data SET tsv = to_tsvector('french', content) WHERE tsv IS NULL;
 CREATE INDEX IF NOT EXISTS idx_training_tsv ON training_data USING gin(tsv);
 ```
-puis scoré côté db-translator :
-`ts_rank_cd(tsv, plainto_tsquery('french', :q))` (BM25-like, couverture de
-phrases, stemming français) — la recherche devient un `select ... where tsv @@
-query order by rank desc limit k`, avec le **bon top-k** natif. Le client
-`/db search` interroge alors le translator au lieu de scanner 57 Mo en C.
-Prévoir un fallback sur le scoring C si le translator est indisponible (cache
-local), d'où l'intérêt de garder les deux implémentations alignées (mêmes
-résultats sur le jeu de test golden, §7).
+then scored db-side by db-translator:
+`ts_rank_cd(tsv, plainto_tsquery('french', :q))` (BM25-like, phrase coverage,
+French stemming) — the search becomes a `select ... where tsv @@ query
+order by rank desc limit k`, with the **proper top-k** natively. The
+`/db search` client then queries the translator instead of scanning 57 MB
+in C. Provide a fallback to the C scoring if the translator is unavailable
+(local cache), hence the interest of keeping both implementations aligned
+(same results on the golden test set, §7).
 
-### 6.3 Sémantique : embeddings (hybride lexical/sémantique)
+### 6.3 Semantic: embeddings (hybrid lexical/semantic)
 
-Deux niveaux, compatibles avec la contrainte « pas de réseau / pas de modèle
-à télécharger » du client Hurd :
+Two levels, compatible with the "no network / no model to download"
+constraint of the Hurd client:
 
-1. **Embeddings par hachage (hashing trick), 100 % local, déterministe** :
-   vecteur de dimension D=1024, pour chaque token et chaque bigramme du texte,
-   `h = hash(tok) mod D`, `v[h] += 1` (signé par `hash2`), puis normalisation L2.
-   Similarité = cosinus. C'est un « poor man's embedding » qui capture les
-   co-occurrences de mots ; score final hybride :
+1. **Hashing-trick embeddings, 100% local, deterministic**: vector of
+   dimension D=1024, for each token and each bigram of the text,
+   `h = hash(tok) mod D`, `v[h] += 1` (signed by `hash2`), then L2
+   normalization. Similarity = cosine. It is a "poor man's embedding" that
+   captures word co-occurrences; final hybrid score:
    `score = 0.7 · bm25_norm + 0.3 · cos(hashvec(q), hashvec(d))`.
-   Coût : une passe de tokenisation (déjà nécessaire à l'index) + O(D) par doc.
-2. **Vrais embeddings** (option) : colonne `embedding` (sidecar NDJSON de
-   vecteurs float, ou `vector` pgvector si dispo) peuplée à l'ingestion par un
-   petit modèle local ; retrieval en deux étages — **BM25/FTS top-100 →
-   re-ranking cosinus top-10 → top-1** pour `/reply`. Garde le filet lexical
-   (mots exacts, code) tout en capturant la paraphrase.
+   Cost: one tokenization pass (already needed for the index) + O(D) per
+   doc.
+2. **Real embeddings** (optional): `embedding` column (float vector sidecar
+   NDJSON, or `vector` pgvector if available) populated at ingestion by a
+   small local model; two-stage retrieval — **BM25/FTS top-100 → cosine
+   re-ranking top-10 → top-1** for `/reply`. Keeps the lexical safety net
+   (exact words, code) while capturing paraphrase.
 
-### 6.4 Calibration par le feedback (phase B4)
+### 6.4 Calibration via feedback (phase B4)
 
-La table `feedback` (`/good` `/bad`, `note_last_reply` cmds.c:1781) fournit des
-labels (requête → record source jugé bon/mauvais). S'en servir pour :
-- construire un **jeu d'évaluation golden** (prompt, source_url attendu, label) ;
-- apprendre les poids du hybride (0.7/0.3) et les boosts de champ par
-  régression logistique simple ou bandit (Thompson) — quelques centaines de
-  lignes de C, pas de dépendance ML.
-
----
-
-## 7. Plan d'implémentation et évaluation
-
-| Phase | Contenu | Fichiers | Effort |
-|-------|---------|----------|--------|
-| P0 | Corriger B1 (top-k : heap, pas d'arrêt précoce), B10 (buffers heap/static), B12 (tie-break score\|\|len\|\|id) | training.c | 0.5 j |
-| P1 | BM25 + index inversé + tokeniseur propre + stoplist, remplacer `training_score_idf` | training.c (+ tests unitaires) | 2-3 j |
-| P2 | Boosts de champ (titre/url/gpt:) à la place des +5/+2 ; intent code/question | training.c, cmds.c | 1 j |
-| P3 | Pushdown PG `ts_rank_cd` + index GIN (additif) dans db-translator ; `/db search` l'utilise en priorité | data-base-translator storage.c/storage_pg.c, cmds.c | 2 j |
-| P4 | Embeddings par hachage + score hybride 0.7/0.3 | training.c (nouveau module `embed.c`) | 2 j |
-| P5 | Rerank sémantique top-100→top-10 (vrais embeddings si modèle local dispo) + calibration des poids via `feedback` | training.c, orchestrator (eval_runs) | 3-5 j |
-
-**Évaluation** : jeu golden dérivé de `feedback` (prompt → source_url attendu) ;
-métriques **MRR@1**, **Recall@10**, **nDCG@10**, mesurées avant/après chaque
-phase ; test de non-régression : `/db search` et `/reply` doivent donner des
-résultats identiques entre l'implémentation C et le pushdown PG sur le golden.
-Cibles : MRR@1 ≥ 0.8 sur le golden (vs mesuré ~0.3-0.5 actuellement sur les
-cas documentés « mauvaise entrée »).
-
-**Performance** : P1 divise le coût d'une requête d'un facteur ~|cache|/postings
-(une passe d'indexation, puis accès direct) ; avec cache invalidé par mtime, le
-second `/reply` consécutif est O(requête).
+The `feedback` table (`/good` `/bad`, `note_last_reply` cmds.c:1781) provides
+labels (query → judged good/bad source record). Use them to:
+- build a **golden evaluation set** (prompt, expected source_url, label);
+- learn the hybrid weights (0.7/0.3) and the field boosts via simple
+  logistic regression or a bandit (Thompson) — a few hundred lines of C, no
+  ML dependency.
 
 ---
 
-## 8. Risques et contraintes respectées
+## 7. Implementation plan and evaluation
 
-- **Pas de fuite de secrets** : aucun logging de contenu de cache dans les
-  nouvelles fonctions ; les index restent en mémoire de processus.
-- **Hurd** : plus aucun buffer de 300 Ko sur la pile (B10) ; `static` + note de
-  thread comme dans `inf_training_answer`, ou mieux heap alloué/libéré par appel.
-- **Schémas gelés** : toute évolution PG est additive (`ADD COLUMN IF NOT
-  EXISTS`, index `IF NOT EXISTS`), conforme à storage.c:64-67 ; le test qui
-  compare les deux copies du schéma (storage.c vs orchestrator) devra être
-  régénéré si le schéma change.
-- **Déterminisme** : hash maison (FNV-1a 64 bits) pour le hashing trick — pas de
-  `rand()` ; les KAT/golden donnent des rangs reproductibles bit-à-bit.
-- **launch_inference_host.sh** : inchangé ; le cache par défaut
-  (`INFERENCE_TRAINING`) reste la source du fallback C.
+| Phase | Content | Files | Effort |
+|-------|---------|-------|--------|
+| P0 | Fix B1 (top-k: heap, no early stop), B10 (heap/static buffers), B12 (tie-break score\|\|len\|\|id) | training.c | 0.5 d |
+| P1 | BM25 + inverted index + proper tokenizer + stoplist, replace `training_score_idf` | training.c (+ unit tests) | 2-3 d |
+| P2 | Field boosts (title/url/gpt:) instead of +5/+2; code/question intent | training.c, cmds.c | 1 d |
+| P3 | PG pushdown `ts_rank_cd` + GIN index (additive) in db-translator; `/db search` uses it first | data-base-translator storage.c/storage_pg.c, cmds.c | 2 d |
+| P4 | Hashing embeddings + hybrid score 0.7/0.3 | training.c (new module `embed.c`) | 2 d |
+| P5 | Semantic rerank top-100→top-10 (real embeddings if a local model is available) + weight calibration via `feedback` | training.c, orchestrator (eval_runs) | 3-5 d |
+
+**Evaluation**: golden set derived from `feedback` (prompt → expected
+source_url); metrics **MRR@1**, **Recall@10**, **nDCG@10**, measured
+before/after each phase; non-regression test: `/db search` and `/reply`
+must give identical results between the C implementation and the PG
+pushdown on the golden set. Targets: MRR@1 ≥ 0.8 on the golden set (vs
+~0.3-0.5 currently measured on the documented "wrong entry" cases).
+
+**Performance**: P1 divides the cost of a query by a factor ~|cache|/postings
+(one indexing pass, then direct access); with the cache invalidated by mtime,
+the second consecutive `/reply` is O(query).
 
 ---
 
-## 9. Références internes
+## 8. Risks and respected constraints
+
+- **No secret leakage**: no logging of cache content in the new functions;
+  indexes stay in process memory.
+- **Hurd**: no more 300 KB stack buffers (B10); `static` + thread note as in
+  `inf_training_answer`, or better heap allocated/freed per call.
+- **Frozen schemas**: any PG evolution is additive (`ADD COLUMN IF NOT
+  EXISTS`, `IF NOT EXISTS` index), conforming to storage.c:64-67; the test
+  that compares the two copies of the schema (storage.c vs orchestrator)
+  will have to be regenerated if the schema changes.
+- **Determinism**: home-made hash (64-bit FNV-1a) for the hashing trick —
+  no `rand()`; KAT/golden give bit-to-bit reproducible ranks.
+- **launch_inference_host.sh**: unchanged; the default cache
+  (`INFERENCE_TRAINING`) remains the source of the C fallback.
+
+---
+
+## 9. Internal references
 
 - `training.c:135` `collect_query_words`, `:176` `count_df`, `:207`
   `training_score_idf`, `:229` `inf_training_search`, `:381`
-  `inf_training_search_list` (B1 en `:399`), `:489` `inf_training_answer`.
+  `inf_training_search_list` (B1 at `:399`), `:489` `inf_training_answer`.
 - `cmds.c:1798` `cmd_reply`, `:3881` `db_source`, `:3893` `db_search`.
-- `orchestrate.c:938` `orc_cosine` (score A4, hors retrieval).
-- `neuron.c:131` `inf_text_to_vector` (histogramme d'octets).
-- `data-base-translator/src/storage.c:72` schéma `training_data`, `:263+`
-  politique additive.
-- Robertson & Zaragoza, « The Probabilistic Relevance Framework: BM25 and
-  beyond » (Found. Trends IR, 2009) — formule §6.1.
+- `orchestrate.c:938` `orc_cosine` (A4 score, outside retrieval).
+- `neuron.c:131` `inf_text_to_vector` (byte histogram).
+- `data-base-translator/src/storage.c:72` `training_data` schema, `:263+`
+  additive policy.
+- Robertson & Zaragoza, "The Probabilistic Relevance Framework: BM25 and
+  beyond" (Found. Trends IR, 2009) — formula §6.1.

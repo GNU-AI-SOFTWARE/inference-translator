@@ -244,10 +244,10 @@ training_score_idf (const char *content, char words[][64], size_t nw,
     return score;
 }
 
-/* Extrait la signature d'erreur de la requête (en minuscules) :
- * errclass = premier jeton finissant par "error"/"exception" ;
- * errline = la ligne de LOW contenant ce jeton (le message d'erreur).
- * Retourne true si une classe d'erreur est trouvée. */
+/* Extract the error signature of the query (lowercased):
+ * errclass = first token ending in "error"/"exception";
+ * errline = the line of LOW containing that token (the error message).
+ * Returns true if an error class is found. */
 static bool
 extract_error_signature (const char *low, char *errclass, size_t ccap,
                          char *errline, size_t lcap)
@@ -269,7 +269,7 @@ extract_error_signature (const char *low, char *errclass, size_t ccap,
         if (is_err)
           {
             snprintf (errclass, ccap, "%s", tok);
-            /* ligne contenant le jeton : recule au '\n' précédent */
+            /* line containing the token: back up to the previous '\n' */
             const char *hit = strstr (low, tok);
             const char *ls = hit != NULL ? hit : low;
             while (ls > low && ls[-1] != '\n')
@@ -286,8 +286,8 @@ extract_error_signature (const char *low, char *errclass, size_t ccap,
     return false;
 }
 
-/* Compte les mots distinctifs (len >= 4, hors stopwords) de ERRINE
- * présents dans CLOW. */
+/* Count the distinctive words (len >= 4, excluding stopwords) of ERRINE
+ * present in CLOW. */
 static int
 error_word_hits (const char *errline, const char *clow)
 {
@@ -335,9 +335,9 @@ inf_training_search (const char *ndjson, const char *query,
     size_t nrec = count_df (ndjson, words, nw, df);
     double best = 0;
     bool best_had_class = false; /* le meilleur nomme la classe d'erreur */
-    /* Signature d'erreur de la requête : si elle nomme une erreur, le
-     * contexte (/editor) doit piloter la réponse — on ne retiendra un
-     * record que s'il partage cette signature. */
+    /* Error signature of the query: if it names an error, the context
+     * (/editor) must drive the answer — a record is only kept if it
+     * shares that signature. */
     char errclass[64] = "";
     char errline[512] = "";
     char qlow_big[262144];
@@ -412,29 +412,29 @@ inf_training_search (const char *ndjson, const char *query,
                         || strstr (clow, "\ngpt:"))
                         sc += 10.0;   /* strong boost for greetings */
                   }
-                /* Pertinence erreur : si la requête nomme une classe
-                 * d'erreur, le record doit partager la signature (classe
-                 * nommée + mots du message d'erreur) pour être éligible. */
+                /* Error relevance: if the query names an error class,
+                 * the record must share the signature (named class +
+                 * words of the error message) to be eligible. */
                 int err_rel = 0;
                 bool rec_has_class = false;
                 if (has_err)
                   {
                     rec_has_class = strstr (clow, errclass) != NULL;
                     if (rec_has_class)
-                        err_rel += 3;   /* la classe nommée pèse lourd */
+                        err_rel += 3;   /* the named class weighs heavily */
                     err_rel += error_word_hits (errline, clow);
-                    /* Quand la requête nomme une erreur, la signature domine
-                     * le score IDF de base (un gros record de code contient
-                     * toujours le mot « function »...). */
+                    /* When the query names an error, the signature dominates
+                     * the base IDF score (a large code record always contains
+                     * the word "function"...). */
                     if (rec_has_class)
                         sc = 1000.0 + 50.0 * err_rel + 0.001 * sc;
                     else if (err_rel >= 4)
                         sc = 100.0 + 10.0 * err_rel + 0.001 * sc;
                     else
                         sc = 0.001 * sc;   /* non pertinent : quasi nul */
-                    /* La requête demande le code corrigé (« corrige le
-                     * code ») : un record qui EST du code (commence par
-                     * un commentaire, import ou def) bat la prose. */
+                    /* The query asks for fixed code ("fix the code"): a
+                     * record that IS code (starts with a comment, import or
+                     * def) beats prose. */
                     if (strstr (qlow_big, "code") != NULL)
                       {
                         const char *cs = content;
@@ -458,11 +458,10 @@ inf_training_search (const char *ndjson, const char *query,
       }
     if (best == 0)
         return 0;
-    /* La requête nomme une erreur mais aucun record ne la nomme
-     * explicitement : mieux vaut « aucune correspondance » qu'une réponse
-     * générique hors sujet (ex. record Anaconda pour une SyntaxError
-     * ligne 29).  Seuls les records contenant la classe d'erreur sont
-     * éligibles quand la requête en comporte une. */
+    /* The query names an error but no record names it explicitly: better
+     * "no match" than an off-topic generic answer (e.g. an Anaconda record
+     * for a SyntaxError on line 29).  Only records containing the error
+     * class are eligible when the query has one. */
     if (has_err && !best_had_class)
         return 0;
     size_t l = strlen (bestline);

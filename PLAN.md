@@ -8,190 +8,185 @@ General Public License as published by the Free Software Foundation,
 either version 3 of the License, or (at your option) any later version.
 -->
 
-# Inference Translator — Projet et feuille de route
+# Inference Translator — Project and roadmap
 
-`inference-translator` est la **couche d'interface homme-machine** de
-la pile GNU AI pour GNU/Hurd, dans l'esprit d'un agent de code en
-ligne de commande : il reçoit les prompts de l'utilisateur, compose
-avec n'importe quel éditeur de texte (`$EDITOR` : nano, vim, emacs,
-tout éditeur en ligne de commande), explique ce qu'il fait à chaque
-étape, et expose le résultat sous forme **structurée** (requête,
-statut, résultat) à
+`inference-translator` is the **human-machine interface layer** of
+the GNU AI stack for GNU/Hurd, in the spirit of a command-line
+coding agent: it receives the user's prompts, composes with any
+text editor (`$EDITOR`: nano, vim, emacs, any command-line editor),
+explains what it does at each step, and exposes the result in
+**structured** form (request, status, result) to
 [orchestrator-translator](https://github.com/gnu-ai/orchestrator-translator).
-Il ne fait ni calcul neuronal, ni requête réseau applicative, ni
-persistance lui-même : il traduit l'intention de l'utilisateur en
-requête POSIX — ou en trames JSON transitant par une session **SSH**
-chiffrée quand GNU AI tourne dans un **datacenter ou un cluster
-local**, accessible avec une **clé SSH nominative par utilisateur**.
+It performs no neural computation, no application-level network
+request, and no persistence itself: it translates the user's intent
+into a POSIX request — or into JSON frames travelling over an
+**encrypted SSH session** when GNU AI runs in a **datacenter or a
+local cluster**, accessible with a **per-user named SSH key**.
 
-Licence : GPLv3 ou version ultérieure. Langage : C23, POSIX.1-2008,
-interfaces Hurd (`trivfs` pour le MVP, `netfs` dès que l'arborescence
-de commandes s'étoffe).
+License: GPLv3 or later. Language: C23, POSIX.1-2008, Hurd
+interfaces (`trivfs` for the MVP, `netfs` once the command tree
+grows).
 
 ---
 
-## 1. Rôle et positionnement
+## 1. Role and positioning
 
-L'esprit Hurd est respecté : chaque responsabilité reste dans un
-translator dédié, l'interface ne fait que **traduire** l'humain en
-système de fichiers et réciproquement.
+The Hurd spirit is respected: each responsibility stays in a
+dedicated translator; the interface only **translates** the human
+into a filesystem and vice versa.
 
-| Composant | Responsabilité | Lien |
+| Component | Responsibility | Link |
 |---|---|---|
-| `inference-translator` | interface de dialogue : prompts, éditeur, couleurs, requêtes structurées, accès distant | ce dépôt |
-| `orchestrator-translator` | coordination : scheduler, supervisor, evaluator, aggregator | gnu-ai/orchestrator-translator |
-| `neuron-translator` | unité de calcul : réseau sigmoïde feedforward | gnu-ai/neuron-translator |
-| `httpfs-translator` | transport pur HTTP → système de fichiers | gnu-ai/httpfs-translator |
-| `data-base-translator` | persistance PostgreSQL | gnu-ai/data-base-translator |
+| `inference-translator` | dialogue interface: prompts, editor, colors, structured requests, remote access | this repo |
+| `orchestrator-translator` | coordination: scheduler, supervisor, evaluator, aggregator | gnu-ai/orchestrator-translator |
+| `neuron-translator` | compute unit: feedforward sigmoid network | gnu-ai/neuron-translator |
+| `httpfs-translator` | pure HTTP → filesystem transport | gnu-ai/httpfs-translator |
+| `data-base-translator` | PostgreSQL persistence | gnu-ai/data-base-translator |
 
-### Les deux faces du même rôle
+### The two faces of the same role
 
-`inference-translator` est un **translator à deux faces** :
+`inference-translator` is a **two-faced translator**:
 
-- **Face POSIX** (translator `/inference`) : un prompt soumis par
-  `write` est stocké, analysé, et exposé en **requête structurée**
-  lisible par `read`. C'est cette face que l'orchestrateur consomme —
-  contrat gelé en phase 0, conforme à la section 3.3 du
-  `PLAN.md` d'`orchestrator-translator`.
-- **Face interactive** (client `inference`) : une IHM en ligne de
-  commande, colorée et animée, qui explique ce qu'elle fait, laisse
-  composer le prompt dans `$EDITOR`, et affiche le résultat agrégé
-  en streaming dès que l'orchestrateur l'a produit.
+- **POSIX face** (translator `/inference`): a prompt submitted via
+  `write` is stored, analyzed, and exposed as a **structured request**
+  readable via `read`. This is the face the orchestrator consumes —
+  contract frozen in phase 0, conforming to section 3.3 of
+  `orchestrator-translator`'s `PLAN.md`.
+- **Interactive face** (client `inference`): a colorful, animated
+  command-line UI that explains what it does, lets the user compose
+  the prompt in `$EDITOR`, and displays the aggregated result in
+  streaming as soon as the orchestrator has produced it.
 
-Les deux faces partagent le même état : le client `inference` n'est
-qu'un front-end qui lit et écrit dans `/inference`. Tout ce qui est
-faisable en interactif l'est aussi en pur POSIX
-(`echo "résume https://…" | tee /inference/prompt`).
+The two faces share the same state: the `inference` client is
+only a front-end that reads and writes in `/inference`. Anything
+doable interactively is also doable in pure POSIX
+(`echo "summarize https://…" | tee /inference/prompt`).
 
-### Les deux modes de déploiement
+### The two deployment modes
 
-Le même contrat fonctionne dans deux situations, sans que le client
-ne voie la différence :
+The same contract works in two situations, without the client
+seeing any difference:
 
-- **Mode local** : tout tourne sur la machine ; le translator est
-  monté par `settrans` sur `/inference`, l'orchestrateur sur
-  `/orchestrate`, tout passe par le système de fichiers.
-- **Mode distant** : la pile GNU AI (inference, orchestrateur,
-  neurones, PostgreSQL) tourne dans un **datacenter ou un cluster
-  local** ; l'utilisateur n'a localement que l'IHM, qui ouvre une
-  **session SSH** vers le cluster (authentification par clé SSH
-  nominative) ; les trames JSON du contrat transitent par le canal
-  SSH.
+- **Local mode**: everything runs on the machine; the translator is
+  mounted by `settrans` on `/inference`, the orchestrator on
+  `/orchestrate`, everything goes through the filesystem.
+- **Remote mode**: the GNU AI stack (inference, orchestrator,
+  neurons, PostgreSQL) runs in a **datacenter or a local cluster**;
+  the user only has the UI locally, which opens an **SSH session** to
+  the cluster (authentication by named SSH key); the contract's
+  JSON frames travel over the SSH channel.
 
-L'invariant est le trio de requêtes JSON de la section 3.3 : en
-local ce sont des fichiers lus dans `/inference` et `/orchestrate`,
-en distant ce sont des trames portant exactement les mêmes objets.
-
----
-
-## 2. Fonctionnalités principales
-
-1. **Réception des prompts** : saisie multi-lignes interactive ou
-   `write` POSIX sur `/inference/prompt`.
-2. **Éditeur intégré** : composition du prompt dans n'importe quel
-   éditeur de texte en ligne de commande via `$VISUAL`/`$EDITOR`
-   (nano, vim, emacs, ed…), lancé sur un fichier temporaire ; le
-   buffer est relu et re-soumis à la sortie de l'éditeur. Un éditeur
-   en ligne de commande suffit : pas de TUI embarquée obligatoire.
-3. **Explication des actions** : à la manière des agents CLI
-   modernes (Mistral Vibe), chaque étape est narrée avant d'être
-   exécutée — « je lis le prompt », « j'extrais l'URL https://… »,
-   « je soumets la requête à l'orchestrateur », « j'attends le
-   résultat agrégé » — avec le point de montage POSIX concerné.
-4. **Trois requêtes JSON structurées** (le cœur du contrat,
-   section 3.3) : `request` (prompt → requête structurée),
-   `status` (suivi de l'exécution), `result` (réponse agrégée
-   finale). Mêmes schémas en local (fichiers) et en distant
-   (trames).
-5. **Extraction structurée** : URLs (expression rationnelle), type de
-   tâche (résumer, traduire, répondre, classer…), paramètres
-   (langue, longueur, contraintes), exposés dans `request`.
-6. **Interface en couleurs et animations** : code d'échappement ANSI
-   (256 couleurs) directement via `termios` — pas de dépendance
-   TUI externe. Bannière, spinner d'attente, barre de progression,
-   réaffichage propre du prompt.
-7. **Coloration syntaxique** : le prompt affiché distingue texte,
-   URLs, commandes ; `status` et `result` sont colorés (clés,
-   chaînes, nombres, états des instances).
-8. **Affichage en streaming** : lecture incrémentale de `status`
-   puis du `result` final (effet machine à écrire) ; les statuts
-   intermédiaires sont affichés comme des données, non comme des
-   erreurs.
-9. **Mode distant datacenter/cluster** : le client ouvre une
-   **session SSH** vers le cluster (`inference --remote
-   utilisateur@hôte`) ; un processus serveur lancé par la session
-   relaie le cycle `request` → `status` → `result` sur le canal
-   chiffré. L'authentification repose sur des **clés SSH
-   nominatives**, enregistrées par l'opérateur et **révocables côté
-   serveur** sans redéploiement.
-10. **Interface translator** : `/inference` reste pilotable en pur
-    POSIX (`cat`, `tee`, `settrans`), donc scriptable et testable
-    sans terminal ; le mode local n'a besoin ni de socket ni de clé.
+The invariant is the JSON request trio of section 3.3: locally
+these are files read in `/inference` and `/orchestrate`, remotely
+they are frames carrying exactly the same objects.
 
 ---
 
-## 3. Architecture et flux de données
+## 2. Main features
 
-### 3.1 Vue d'ensemble — mode local
+1. **Prompt reception**: interactive multi-line input or POSIX
+   `write` on `/inference/prompt`.
+2. **Built-in editor**: compose the prompt in any command-line text
+   editor via `$VISUAL`/`$EDITOR` (nano, vim, emacs, ed…), launched
+   on a temporary file; the buffer is read back and re-submitted when
+   the editor exits. A command-line editor is enough: no mandatory
+   embedded TUI.
+3. **Action narration**: in the manner of modern CLI agents
+   (Mistral Vibe), each step is narrated before being executed —
+   "I read the prompt", "I extract the URL https://…", "I submit
+   the request to the orchestrator", "I wait for the aggregated
+   result" — with the POSIX mount point concerned.
+4. **Three structured JSON requests** (the core of the contract,
+   section 3.3): `request` (prompt → structured request),
+   `status` (execution tracking), `result` (final aggregated
+   response). Same schemas locally (files) and remotely (frames).
+5. **Structured extraction**: URLs (regular expression), task type
+   (summarize, translate, answer, classify…), parameters (language,
+   length, constraints), exposed in `request`.
+6. **Color and animation interface**: ANSI escape code (256
+   colors) directly via `termios` — no external TUI dependency.
+   Banner, waiting spinner, progress bar, clean prompt redisplay.
+7. **Syntax highlighting**: the displayed prompt distinguishes
+   text, URLs, commands; `status` and `result` are colored (keys,
+   strings, numbers, instance states).
+8. **Streaming display**: incremental reading of `status` then of the
+   final `result` (typewriter effect); intermediate statuses are
+   displayed as data, not as errors.
+9. **Remote datacenter/cluster mode**: the client opens an **SSH
+   session** to the cluster (`inference --remote user@host`); a
+   server process launched by the session relays the
+   `request` → `status` → `result` cycle over the encrypted
+   channel. Authentication relies on **named SSH keys**,
+   registered by the operator and **revocable server-side** without
+   redeployment.
+10. **Translator interface**: `/inference` stays drivable in pure
+    POSIX (`cat`, `tee`, `settrans`), hence scriptable and testable
+    without a terminal; local mode needs neither socket nor key.
+
+---
+
+## 3. Architecture and data flow
+
+### 3.1 Overview — local mode
 
 ```
-   utilisateur ◄──────► client `inference` (IHM : couleurs,
-        │                éditeur $EDITOR, animations, narration)
+   user ◄──────► client `inference` (UI: colors,
+        │                $EDITOR editor, animations, narration)
         │ read/write
         ▼
 ┌───────────────────────┐        read          ┌──────────────┐
 │  inference-translator │ ─────────────────────►│ orchestrator │
-│       (/inference)    │  requête structurée   │(/orchestrate) │
+│       (/inference)    │  structured request  │(/orchestrate)│
 └───────────────────────┘                      └──────┬───────┘
         ▲                                              │ read
-        │ read : status/result en streaming            ▼
+        │ read: status/result streamed                  ▼
         └────────────────────────────────  /orchestrate/{status,result}
 ```
 
-### 3.2 Vue d'ensemble — mode distant (datacenter / cluster local)
+### 3.2 Overview — remote mode (datacenter / local cluster)
 
 ```
-  machine utilisateur            datacenter / cluster local
+  user machine                 datacenter / local cluster
 ┌────────────────────┐   SSH     ┌─────────────────────────────┐
-│ client `inference` │◄─────────►│ sshd ──► inference-serveur │
-│ (IHM, éditeur,     │  trames   │ (processus lancé par session,│
-│  couleurs)         │  JSON     │  aucun port d'écoute dédié)  │
-└────────────────────┘           │   ▼                         │
-   clé SSH nominative             │ /inference, /orchestrate,  │
-   (ed25519, agent standard)      │ neurones, PostgreSQL       │
+│ client `inference` │◄─────────►│ sshd ──► inference-server  │
+│ (UI, editor,       │  frames   │ (process launched by the    │
+│  colors)           │  JSON     │  session, no dedicated     │
+└────────────────────┘           │  listening port)           │
+   named SSH key                  │   ▼                         │
+   (ed25519, standard agent)      │ /inference, /orchestrate,  │
+                                 │ neurons, PostgreSQL         │
                                  └─────────────────────────────┘
 ```
 
-L'orchestrateur poursuit ensuite son flux nominal (httpfs →
-N neuron-translator → agrégation → PostgreSQL), décrit en section 3.2
-de son `PLAN.md`. `inference-translator` ne connaît de l'orchestrateur
-que les points de montage et les schémas du contrat — jamais les
-binaires.
+The orchestrator then continues its nominal flow (httpfs →
+N neuron-translator → aggregation → PostgreSQL), described in section
+3.2 of its `PLAN.md`. `inference-translator` knows the orchestrator
+only through the mount points and the contract schemas — never the
+binaries.
 
-### 3.3 Les trois requêtes JSON (gelées en phase 0)
+### 3.3 The three JSON requests (frozen in phase 0)
 
-Le contrat repose sur **trois types de requêtes JSON**, identiques en
-local (fichiers lus/écrits) et en distant (trames du protocole de la
-section 3.5). Rien d'autre ne circule entre l'utilisateur et le
-système.
+The contract rests on **three types of JSON requests**, identical
+locally (files read/written) and remotely (frames of the section 3.5
+protocol). Nothing else travels between the user and the system.
 
-**Type 1 — `request`** : le prompt traduit en requête structurée.
-En local : `write` sur `/inference/prompt`, `read` de
-`/inference/request`. En distant : trame `request` émise après le
+**Type 1 — `request`**: the prompt translated into a structured
+request. Locally: `write` on `/inference/prompt`, `read` of
+`/inference/request`. Remotely: `request` frame sent after
 `hello`.
 
 ```json
 {
-  "prompt": "résume https://example.org/article en 5 points",
+  "prompt": "summarize https://example.org/article in 5 points",
   "task": "summarize",
   "urls": ["https://example.org/article"],
-  "params": { "language": "fr", "points": 5 }
+  "params": { "language": "en", "points": 5 }
 }
 ```
 
-**Type 2 — `status`** : le suivi de l'exécution orchestrée. En
-local : `read` de `/orchestrate/status` (et `/inference/status` pour
-l'état de l'interface elle-même).
+**Type 2 — `status`**: tracking of the orchestrated execution.
+Locally: `read` of `/orchestrate/status` (and `/inference/status`
+for the state of the interface itself).
 
 ```json
 {
@@ -205,8 +200,8 @@ l'état de l'interface elle-même).
 }
 ```
 
-**Type 3 — `result`** : la réponse agrégée finale, seule sortie
-« officielle » du système. En local : `read` de
+**Type 3 — `result`**: the final aggregated response, the only
+"official" output of the system. Locally: `read` of
 `/orchestrate/result`.
 
 ```json
@@ -218,537 +213,518 @@ l'état de l'interface elle-même).
 }
 ```
 
-L'orchestrateur y lit les URLs (qu'il confie à `httpfs-translator`),
-la tâche et les paramètres ; il n'a **jamais** besoin d'interpréter
-le langage naturel lui-même. La détection de tâche est heuristique et
-remplissable explicitement via `/inference/task` ; en cas de doute,
-`task` vaut `custom` et l'orchestrateur applique sa politique par
-défaut.
+The orchestrator reads the URLs from it (which it hands to
+`httpfs-translator`), the task and the parameters; it **never**
+needs to interpret natural language itself. Task detection is
+heuristic and can be overridden explicitly via `/inference/task`; in
+case of doubt, `task` is `custom` and the orchestrator applies its
+default policy.
 
-### 3.4 Arborescence POSIX du translator `/inference`
+### 3.4 POSIX tree of the `/inference` translator
 
 ```
 /inference
-├── prompt      (write)  prompt brut tel que soumis par l'utilisateur
-│               (read)   dernier prompt en cours
-├── request     (read)   requête structurée (type 1, JSON)
-├── urls        (read)   URLs extraites, une par ligne, dans l'ordre
-├── task        (r/w)    type de tâche : summarize | translate |
-│                        answer | classify | custom ; écrire « auto » efface la surcharge
-│                        (re-détection depuis le prompt courant)
-├── params      (r/w)    paramètres additionnels (JSON, optionnel)
-├── status      (read)   état : idle | composing | parsed | submitted
-└── version     (read)   version et contrats supportés
+├── prompt      (write)  raw prompt as submitted by the user
+│               (read)   current last prompt
+├── request     (read)   structured request (type 1, JSON)
+├── urls        (read)   extracted URLs, one per line, in order
+├── task        (r/w)    task type: summarize | translate |
+│                        answer | classify | custom ; writing "auto" clears the override
+│                        (re-detection from the current prompt)
+├── params      (r/w)    additional parameters (JSON, optional)
+├── status      (read)   state: idle | composing | parsed | submitted
+└── version     (read)   version and supported contracts
 ```
 
-### 3.5 Mode distant : SSH, protocole à trames et clés
+### 3.5 Remote mode: SSH, frame protocol and keys
 
-Le mode distant délègue le transport à **OpenSSH** :
+Remote mode delegates transport to **OpenSSH**:
 
-- **Session** : `inference --remote utilisateur@hôte` exécute
-  `ssh utilisateur@hôte inference-serveur`. Le processus serveur,
-  lancé par session, parle le protocole à trames sur les flux stdio
-  du tunnel SSH et n'accède qu'aux fichiers `/inference` et
-  `/orchestrate` du cluster.
-- **Chiffrement et authentification : délégués à OpenSSH** — aucun
-  port dédié à surveiller, aucun certificat à gérer, aucune
-  bibliothèque de chiffrement liée au projet.
-- **Trame** : en-tête fixe (type : `hello` | `request` | `status` |
-  `result` | `error`, longueur de la charge) suivi d'une charge JSON
-  — exactement les objets de la section 3.3 pour `request`, `status`
-  et `result`.
-- **Poignée de main** : à l'ouverture, le client envoie
-  `hello { "version": 1 }` ; le serveur répond `accept` (avec sa
-  `version`) ou `error`. Aucun secret ne transite dans le protocole :
-  l'identité de l'utilisateur est celle de la clé SSH authentifiée
-  par sshd.
+- **Session**: `inference --remote user@host` runs
+  `ssh user@host inference-server`. The server process, launched
+  per session, speaks the frame protocol on the stdio streams of
+  the SSH tunnel and only accesses the cluster's `/inference` and
+  `/orchestrate` files.
+- **Encryption and authentication: delegated to OpenSSH** — no port
+  to watch, no certificate to manage, no encryption library tied to
+  the project.
+- **Frame**: fixed header (type: `hello` | `request` | `status` |
+  `result` | `error`, payload length) followed by a JSON payload —
+  exactly the objects of section 3.3 for `request`, `status` and
+  `result`.
+- **Handshake**: on opening, the client sends
+  `hello { "version": 1 }`; the server replies `accept` (with its
+  `version`) or `error`. No secret travels in the protocol: the
+  user's identity is that of the SSH key authenticated by sshd.
 
-**Clés SSH nominatives** :
+**Named SSH keys**:
 
-- Clés SSH standard (ed25519 recommandé), une identité par
-  utilisateur ; la partie privée ne quitte jamais la machine de
-  l'utilisateur.
-- **Enregistrées par l'opérateur** du datacenter/cluster dans le
-  registre (`users`, `access_keys`) servi par
-  `data-base-translator` ; le serveur `inference` **génère
-  `authorized_keys` depuis ce registre** — seule source de vérité
-  des accès distants.
-- **Révocables côté serveur** : révoquer une clé dans le registre
-  puis re-générer `authorized_keys` coupe l'utilisateur sans toucher
-  les autres, sans redéploiement.
-- Chaque échec d'authentification SSH est journalisé côté serveur
-  (empreinte soumise, origine, horodatage) dans `auth_failures`,
-  via `/db`.
+- Standard SSH keys (ed25519 recommended), one identity per user;
+  the private part never leaves the user's machine.
+- **Registered by the operator** of the datacenter/cluster in the
+  registry (`users`, `access_keys`) served by
+  `data-base-translator`; the `inference` server **generates
+  `authorized_keys` from this registry** — the single source of
+  truth for remote access.
+- **Revocable server-side**: revoking a key in the registry then
+  regenerating `authorized_keys` cuts off the user without touching
+  others, without redeployment.
+- Each SSH authentication failure is logged server-side (submitted
+  fingerprint, origin, timestamp) in `auth_failures`, via `/db`.
 
-### 3.6 Contrats d'interface (principe clé)
+### 3.6 Interface contracts (key principle)
 
-En local, chaque interaction passe par le système de fichiers, jamais
-par des sockets ni des API propriétaires ; le canal SSH du mode
-distant est l'unique exception, confiné au saut réseau. Les contrats
-suivants sont gelés dès la phase 0, alignés sur la section 3.3 du
-plan de l'orchestrateur :
+Locally, each interaction goes through the filesystem, never
+through sockets or proprietary APIs; the remote mode's SSH channel
+is the only exception, confined to the network hop. The following
+contracts are frozen from phase 0, aligned with section 3.3 of the
+orchestrator's plan:
 
-| Contract | Échange |
+| Contract | Exchange |
 |---|---|
-| `utilisateur → inference` | `write` du prompt sur `/inference/prompt` (ou saisie via le client interactif) ; `read` de `status`, `request`. |
-| `orchestrator → inference` | `read` de la requête structurée `/inference/request` (type 1). |
-| `inference → orchestrator` | `read` de `status` (type 2) et `result` (type 3) sur `/orchestrate` ; l'interface n'écrit jamais dans l'orchestrateur. |
-| `client → éditeur` | `fork`/`exec` de `$VISUAL` (sinon `$EDITOR`, sinon nano, sinon vi) sur un fichier temporaire ; relecture du buffer si code de sortie nul. Aucun éditeur ne nécessite de protocole dédié. |
-| `client distant → serveur` | session SSH (OpenSSH) : trames `hello` puis `request`/`status`/`result`/`error` sur le canal chiffré ; identité portée par la clé SSH nominative authentifiée par sshd. |
+| `user → inference` | `write` of the prompt on `/inference/prompt` (or input via the interactive client); `read` of `status`, `request`. |
+| `orchestrator → inference` | `read` of the structured request `/inference/request` (type 1). |
+| `inference → orchestrator` | `read` of `status` (type 2) and `result` (type 3) on `/orchestrate`; the interface never writes to the orchestrator. |
+| `client → editor` | `fork`/`exec` of `$VISUAL` (else `$EDITOR`, else nano, else vi) on a temporary file; buffer read-back if exit code is zero. No editor needs a dedicated protocol. |
+| `remote client → server` | SSH session (OpenSSH): `hello` then `request`/`status`/`result`/`error` frames on the encrypted channel; identity carried by the named SSH key authenticated by sshd. |
 
 ---
 
-## 4. Décisions de conception
+## 4. Design decisions
 
-### Pourquoi deux binaires (translator + client) ?
+### Why two binaries (translator + client)?
 
-Séparer le translator `/inference` (sans terminal, sans état global,
-testable par POSIX seul) du client `inference` (IHM) évite qu'une
-interface utilisateur ne s'incruste dans un translator monté, et
-permet d'utiliser l'un sans l'autre. C'est la convention Hurd
-(à la manière de `settrans` et des translators qu'il pilote) : le
-client ne fait que des `open`/`read`/`write` sur `/inference` et
-`/orchestrate`.
+Separating the `/inference` translator (no terminal, no global
+state, testable with POSIX alone) from the `inference` client (UI)
+prevents a user interface from embedding itself in a mounted
+translator, and allows using either without the other. This is the
+Hurd convention (in the manner of `settrans` and the translators it
+drives): the client only does `open`/`read`/`write` on
+`/inference` and `/orchestrate`.
 
-### Pourquoi SSH en mode distant, et pas httpfs ni une socket dédiée ?
+### Why SSH in remote mode, and not httpfs or a dedicated socket?
 
-`httpfs-translator` est un transport **unidirectionnel de contenu
-récupéré** (lecture de `content`/`headers`/`status`) : ni poignée
-de main authentifiée, ni canal bidirectionnel, ni notification. Une
-socket TCP dédiée exigerait de gérer nous-mêmes port d'écoute,
-certificats et chiffrement. OpenSSH donne tout ce dont le mode
-distant a besoin — chiffrement, authentification par clé, contrôle
-d'accès, journalisation — et tourne déjà sur tout serveur : le
-client invoque le binaire `ssh`, le serveur n'écoute sur aucun port.
-Le contrat ne change pas : le canal SSH porte le **même trio JSON**
-que le mode local. L'exception à « tout par le système de fichiers »
-est confinée au saut réseau : côté cluster, le processus serveur ne
-parle qu'aux fichiers `/inference` et `/orchestrate`.
+`httpfs-translator` is a **one-way transport for fetched content**
+(reading `content`/`headers`/`status`): no authenticated handshake,
+no bidirectional channel, no notification. A dedicated TCP socket
+would require us to manage the listening port, certificates and
+encryption ourselves. OpenSSH provides everything remote mode
+needs — encryption, key-based authentication, access control,
+logging — and already runs on every server: the client invokes the
+`ssh` binary, the server listens on no port. The contract does not
+change: the SSH channel carries the **same JSON trio** as local
+mode. The exception to "everything through the filesystem" is
+confined to the network hop: on the cluster side, the server process
+only talks to the `/inference` and `/orchestrate` files.
 
-### Chiffrement et authentification : délégués à OpenSSH
+### Encryption and authentication: delegated to OpenSSH
 
-Le protocole de trames (en-tête + JSON) est défini ici ; tout le
-reste — chiffrement du canal, authentification de l'utilisateur,
-contrôle des tentatives — est délégué à OpenSSH. Aucune
-cryptographie n'est écrite dans ce projet, aucune bibliothèque TLS
-n'est liée : le mode distant n'exige que le binaire `ssh` sur le
-poste utilisateur et `sshd` sur le cluster, standards du système.
+The frame protocol (header + JSON) is defined here; everything
+else — channel encryption, user authentication, attempt control —
+is delegated to OpenSSH. No cryptography is written in this project,
+no TLS library is linked: remote mode requires only the `ssh` binary
+on the user's workstation and `sshd` on the cluster, system
+standards.
 
-### Clés SSH nominatives, révocables
+### Named, revocable SSH keys
 
-Modèle choisi : les clés SSH standard de l'utilisateur, à la manière
-d'un accès git — l'opérateur enregistre la clé **publique**
-nominative dans le registre (PostgreSQL via
-`data-base-translator`), le serveur génère `authorized_keys` depuis
-ce registre, et révoquer une clé coupe l'utilisateur sans
-redéploiement. Une clé n'identifie pas une machine : le même
-utilisateur peut se connecter depuis plusieurs postes ; la révocation
-le coupe de partout.
+Chosen model: the user's standard SSH keys, like git access — the
+operator registers the **public** named key in the registry
+(PostgreSQL via `data-base-translator`), the server generates
+`authorized_keys` from this registry, and revoking a key cuts off
+the user without redeployment. A key does not identify a machine: the
+same user can connect from several workstations; revocation cuts
+them off from everywhere.
 
-### Pas de bibliothèque TUI
+### No TUI library
 
-Couleurs, curseur, spinner et effacements passent par des séquences
-ANSI écrites directement sur le terminal, avec `termios` pour le mode
-brut. Aucune dépendance à ncurses ou à un framework : le MVP doit
-rester compilable avec la toolchain GNU/Hurd seule. La coloration
-syntaxique est une table de règles minimale (URL, JSON, markdown
-léger), pas un moteur complet.
+Colors, cursor, spinner and erasures go through ANSI sequences written
+directly to the terminal, with `termios` for raw mode. No dependency
+on ncurses or any framework: the MVP must stay buildable with the
+GNU/Hurd toolchain alone. Syntax highlighting is a minimal rules
+table (URL, JSON, light markdown), not a full engine.
 
-### L'éditeur est un processus enfant, pas une dépendance
+### The editor is a child process, not a dependency
 
-Lancer nano, vim, emacs ou tout autre éditeur est un simple
-`fork` + `exec` sur un fichier temporaire sous `/tmp`, avec
-ré-affichage du buffer édité. Aucune intégration spécifique : la
-variable d'environnement standard fait le travail. Les éditeurs
-graphiques ne sont pas requis ni exclus : ce qui compte est le code
-de sortie et le fichier.
+Launching nano, vim, emacs or any other editor is a simple
+`fork` + `exec` on a temporary file under `/tmp`, with redisplay of
+the edited buffer. No specific integration: the standard environment
+variable does the work. Graphical editors are neither required nor
+excluded: what matters is the exit code and the file.
 
-### Interface muette vs interface parlante
+### Silent interface vs talking interface
 
-Le translator `/inference` ne raconte rien : il expose des données.
-La narration (« je fais X ») est une responsabilité du client
-interactif, qui affiche chaque étape avec le fichier POSIX concerné.
-Ainsi un script consommant `/inference` n'a jamais à filtrer de
-prose.
+The `/inference` translator tells nothing: it exposes data.
+Narration ("I do X") is the responsibility of the interactive client,
+which displays each step with the POSIX file concerned. Thus a script
+consuming `/inference` never has to filter prose.
 
-### Neutralité vis-à-vis de l'orchestrateur
+### Neutrality toward the orchestrator
 
-`inference-translator` ne connaît que `/orchestrate` et les schémas
-du contrat de phase 0. Il ne suppose ni le nombre d'instances, ni
-l'existence de `httpfs` ou de PostgreSQL : ces détails restent dans
-l'orchestrateur, conformément au principe « chaque translator reste
-remplaçable ».
+`inference-translator` knows only `/orchestrate` and the phase-0
+contract schemas. It assumes neither the number of instances, nor the
+existence of `httpfs` or PostgreSQL: these details stay in the
+orchestrator, per the principle "each translator stays
+replaceable".
 
-### Le cluster dès la phase 3 : un transport SSH minimal avant le mode distant complet
+### The cluster from phase 3: a minimal SSH transport before full remote mode
 
-Le client `inference` peut piloter une pile **distante** dès la
-phase 3 — le trio JSON transite par un canal SSH minimal vers
-l'orchestrateur d'un cluster Hurd — bien avant la phase 5 (serveur
-par session, clés révocables). Pourquoi ce placement : le trio
-`request`/`status`/`result` est l'invariant **des deux modes**, et
-le cluster est une propriété de la pile, pas une commodité d'accès.
-Faire transiter le trio par SSH dès la phase 3 prouve le contrat
-sur les deux transports (fichiers locaux, canal SSH) avant que
-l'ergonomie du mode distant complet n'existe. La phase 5 n'ajoute
-alors que la sécurité nominative (registre, révocation) et le
-serveur par session — jamais de reprise du contrat lui-même.
+The `inference` client can drive a **remote** stack from phase 3 —
+the JSON trio travels over a minimal SSH channel to the
+orchestrator of a Hurd cluster — well before phase 5 (per-session
+server, revocable keys). Why this placement: the
+`request`/`status`/`result` trio is the invariant **of both modes**,
+and the cluster is a property of the stack, not an access
+convenience. Routing the trio over SSH from phase 3 proves the
+contract on both transports (local files, SSH channel) before the
+full remote-mode ergonomics exist. Phase 5 then only adds named
+security (registry, revocation) and the per-session server — never a
+rework of the contract itself.
 
 ---
 
 ## 5. Phases
 
-Chaque phase a un livrable, des critères d'acceptation et une
-dépendance explicite. La phase 3 d'`orchestrator-translator`
-(acquisition réseau) dépend de notre MVP (phases 0–1) : ces deux
-phases sont prioritaires.
+Each phase has a deliverable, acceptance criteria and an explicit
+dependency. Phase 3 of `orchestrator-translator` (network
+acquisition) depends on our MVP (phases 0–1): these two threads are
+priorities.
 
-### Phase 0 — Spécification et contrats (avant tout code)
+### Phase 0 — Specification and contracts (before any code)
 
-- Gel du **trio de requêtes JSON** `request`/`status`/`result`
-  (section 3.3) et de l'arborescence `/inference` (section 3.4).
-- Gel du mode distant : transport SSH (commande serveur, arguments,
-  session), format de trame, poignée de main `hello`, gestion de
-  version, registre des clés publiques SSH.
-- Protocole éditeur : ordre de résolution `$VISUAL` → `$EDITOR` →
-  `nano` → `vi`, fichier temporaire, sémantique du code de sortie.
-- Palette et conventions d'affichage (codes ANSI, thèmes de base,
-  réglage `NO_COLOR`).
-- Convention des points de montage : `/inference`, `/orchestrate`.
-- **Livrable** : `SPEC.md` + squelette de code compilable.
-- **Acceptation** : revue croisée des contrats avec
-  `orchestrator-translator` — le `read` de `/inference/request` doit
-  suffire à sa phase 3 sans modification de son code ; le registre
-  des clés SSH (`users`/`access_keys`) validé avec
+- Freeze of the **JSON request trio** `request`/`status`/`result`
+  (section 3.3) and of the `/inference` tree (section 3.4).
+- Freeze of remote mode: SSH transport (server command, arguments,
+  session), frame format, `hello` handshake, version handling,
+  registry of public SSH keys.
+- Editor protocol: resolution order `$VISUAL` → `$EDITOR` →
+  `nano` → `vi`, temporary file, exit-code semantics.
+- Palette and display conventions (ANSI codes, base themes,
+  `NO_COLOR` setting).
+- Mount point convention: `/inference`, `/orchestrate`.
+- **Deliverable**: `SPEC.md` + compilable code skeleton.
+- **Acceptance**: cross-review of the contracts with
+  `orchestrator-translator` — the `read` of `/inference/request`
+  must be enough for its phase 3 without modifying its code; the
+  SSH key registry (`users`/`access_keys`) validated with
   `data-base-translator`.
 
-### Phase 1 — MVP : le translator `/inference` (mode local)
+### Phase 1 — MVP: the `/inference` translator (local mode)
 
-- Translator monté via `settrans` sur `/inference`.
-- `write` du prompt sur `/inference/prompt` ; extraction des URLs
-  (expression rationnelle simple, pas d'interprétation HTML).
-- `read` de `/inference/request` (type 1), `/inference/urls`,
+- Translator mounted via `settrans` on `/inference`.
+- `write` of the prompt on `/inference/prompt`; URL extraction
+  (simple regular expression, no HTML interpretation).
+- `read` of `/inference/request` (type 1), `/inference/urls`,
   `/inference/task`, `/inference/status`.
-- Détection heuristique minimale de la tâche (mots-clés : « résume »,
-  « traduis », « réponds »…), surcharge manuelle via `/inference/task`.
-- **Livrable** : `inference-translator` compilable sous Hurd, tests
-  POSIX (`echo … | tee /inference/prompt && cat /inference/request`).
-- **Acceptation** : un prompt contenant une URL produit une requête
-  `request` exacte ; `make check` vert.
+- Minimal heuristic task detection (keywords: "summarize",
+  "translate", "answer"…), manual override via `/inference/task`.
+- **Deliverable**: `inference-translator` buildable under Hurd, POSIX
+  tests (`echo … | tee /inference/prompt && cat /inference/request`).
+- **Acceptance**: a prompt containing a URL produces an exact
+  `request`; `make check` green.
 
-### Phase 2 — Le client `inference` : IHM minimale
+### Phase 2 — The `inference` client: minimal UI
 
-- Bannière colorée, saisie multi-lignes (mode brut `termios`),
-  commandes de base (`/editor`, `/task`, `/submit`, `/status`,
-  `/quit`).
-- Intégration `$EDITOR` : composition du prompt dans nano/vim/emacs,
-  relecture du buffer, re-soumission.
-- Narration des actions avec le nœud POSIX concerné à chaque étape.
-- **Livrable** : client `inference` fonctionnel contre le translator
-  de la phase 1.
-- **Acceptation** : un utilisateur compose un prompt dans son éditeur,
-  le soumet, et voit la requête `request` expliquée puis affichée.
+- Colored banner, multi-line input (raw `termios` mode), base
+  commands (`/editor`, `/task`, `/submit`, `/status`, `/quit`).
+- `$EDITOR` integration: compose the prompt in nano/vim/emacs,
+  buffer read-back, re-submission.
+- Narration of actions with the POSIX node concerned at each step.
+- **Deliverable**: working `inference` client against the phase 1
+  translator.
+- **Acceptance**: a user composes a prompt in their editor, submits
+  it, and sees the `request` explained then displayed.
 
-### Phase 3 — Interface riche : couleurs, animations, streaming
+### Phase 3 — Rich interface: colors, animations, streaming
 
-- Coloration syntaxique du prompt (URLs, markdown léger) et des
-  sorties JSON (clés, chaînes, nombres) ; états des instances et
-  statuts HTTP colorés en données, pas en erreurs.
-- Animations : spinner pendant l'attente du `result`, effet machine
-  à écrire sur la sortie, réaffichage propre.
-- Lecture incrémentale de `status` (type 2) puis du `result`
-  (type 3) dès leur production par l'agrégateur.
-- **Mode cluster dès cette phase** : le client `inference` peut
-  piloter une pile **distante** — le trio JSON transite par un
-  canal SSH minimal vers l'orchestrateur d'un cluster Hurd
-  (2 à 5 nœuds) ; le mode distant complet (serveur `inference`
-  par session SSH, registre des clés nominatives révocables)
-  reste approfondi en phase 5.
-- **Livrable** : IHM complète contre un orchestrateur simulé par
-  fichiers de test, y compris à travers le canal SSH du cluster
-  (simulé en boucle locale).
-- **Acceptation** : démonstration visuelle sans scintillement
-  (réaffichage atomique), respect de `NO_COLOR` et des redirections
-  non-TTY (pas d'ANSI vers un tube).
+- Syntax highlighting of the prompt (URLs, light markdown) and of
+  JSON outputs (keys, strings, numbers); instance states and HTTP
+  statuses colored as data, not as errors.
+- Animations: spinner while waiting for `result`, typewriter effect
+  on the output, clean redisplay.
+- Incremental reading of `status` (type 2) then `result` (type 3) as
+  produced by the aggregator.
+- **Cluster mode from this phase**: the `inference` client can drive
+  a **remote** stack — the JSON trio travels over a minimal SSH
+  channel to the orchestrator of a Hurd cluster (2 to 5 nodes); full
+  remote mode (per-session SSH `inference` server, revocable named
+  key registry) is fleshed out in phase 5.
+- **Deliverable**: full UI against an orchestrator simulated by test
+  files, including through the cluster's SSH channel (simulated on a
+  local loopback).
+- **Acceptance**: visual demo without flicker (atomic redisplay),
+  `NO_COLOR` respected and non-TTY redirections respected (no ANSI
+  into a pipe).
 
-### Phase 4 — Intégration de bout en bout avec l'orchestrateur
+### Phase 4 — End-to-end integration with the orchestrator
 
-- Scénario complet : prompt (éditeur) → `request` → orchestrateur
-  (httpfs, N neuron-translator) → `result` agrégé affiché en
-  streaming dans l'IHM.
-- Affichage du `status` (instances démarrées, états, scores) comme
-  données de progression.
-- **Livrable** : démonstration de bout en bout sur Debian GNU/Hurd.
-- **Acceptation** : le même prompt fonctionne via l'IHM et via
-  `tee`/`cat` purs ; dépend des phases 1–3 d'
-  `orchestrator-translator`.
+- Full scenario: prompt (editor) → `request` → orchestrator
+  (httpfs, N neuron-translator) → aggregated `result` displayed in
+  streaming in the UI.
+- Display of `status` (started instances, states, scores) as
+  progress data.
+- **Deliverable**: end-to-end demo on Debian GNU/Hurd.
+- **Acceptance**: the same prompt works via the UI and via pure
+  `tee`/`cat`; depends on phases 1–3 of `orchestrator-translator`.
 
-### Phase 5 — Mode distant : SSH, datacenter et cluster local
+### Phase 5 — Remote mode: SSH, datacenter and local cluster
 
-- Processus `inference-serveur` lancé par session SSH
-  (`ssh utilisateur@hôte inference-serveur`), parlant le protocole
-  à trames sur stdio et reliant `/inference` et `/orchestrate`
-  locaux au cluster ; aucun port d'écoute dédié.
-- Registre des clés publiques SSH nominatives dans PostgreSQL via
-  `data-base-translator` ; enregistrement, génération de
-  `authorized_keys` depuis le registre, **révocation côté serveur**,
-  journal des tentatives SSH refusées.
-- Côté client : `inference --remote utilisateur@hôte`
-  (authentification SSH standard : agent ou clé de l'utilisateur) ;
-  sans cette option, comportement local inchangé.
-- **Livrable** : une pile GNU AI complète exécutée sur un cluster
-  local (plusieurs machines ou conteneurs), IHM sur le poste
-  utilisateur.
-- **Acceptation** : le même prompt donne le même résultat en mode
-  local et distant, sans rien changer au client sauf `--remote` ;
-  la révocation d'une clé bloque son utilisateur sans affecter les
-  autres ; le serveur n'écoute sur aucun port autre que sshd.
+- `inference-server` process launched per SSH session
+  (`ssh user@host inference-server`), speaking the frame protocol on
+  stdio and connecting the local `/inference` and `/orchestrate`
+  to the cluster; no dedicated listening port.
+- Registry of named public SSH keys in PostgreSQL via
+  `data-base-translator`; registration, `authorized_keys`
+  generation from the registry, **server-side revocation**, log of
+  refused SSH attempts.
+- Client side: `inference --remote user@host` (standard SSH
+  authentication: agent or the user's key); without this option,
+  local behavior unchanged.
+- **Deliverable**: a complete GNU AI stack running on a local
+  cluster (several machines or containers), UI on the user's
+  workstation.
+- **Acceptance**: the same prompt gives the same result in local and
+  remote mode, changing nothing on the client except `--remote`;
+  revoking a key blocks its user without affecting others; the server
+  listens on no port other than sshd.
 
-### Phase 6 — Historique et ergonomie de session
+### Phase 6 — History and session ergonomics
 
-- Historique des prompts de la session (navigation, ré-édition dans
-  `$EDITOR`, re-soumission).
-- Commandes `history`, `replay` côté client, cohérentes avec les
-  commandes `replay`/`history` de `/orchestrate` (phase 4 de
-  l'orchestrateur) — sans dupliquer la persistance, qui reste dans
-  PostgreSQL via `data-base-translator` ; l'interface ne garde que
-  l'état de session volatile.
-- **Livrable** : session interactive complète multi-requêtes.
-- **Acceptation** : rejouer une requête précédente depuis l'IHM
-  n'émet qu'un `write` sur `/inference/prompt` (ou une trame
-  `request` en mode distant).
+- History of the session's prompts (navigation, re-edition in
+  `$EDITOR`, re-submission).
+- `history`, `replay` commands client-side, consistent with the
+  `replay`/`history` commands of `/orchestrate` (phase 4 of the
+  orchestrator) — without duplicating persistence, which stays in
+  PostgreSQL via `data-base-translator`; the interface only keeps
+  volatile session state.
+- **Deliverable**: complete multi-request interactive session.
+- **Acceptance**: replaying a previous request from the UI only emits
+  a `write` on `/inference/prompt` (or a `request` frame in remote
+  mode).
 
-### Phase 7 — Durcissement, tests, CI
+### Phase 7 — Hardening, tests, CI
 
-- Tests déterministes du translator (suites POSIX sans terminal),
-  tests du client via pseudo-terminaux.
-- Tests du mode distant : sshd de test sur boucle locale, clé
-  refusée, révocation à chaud, coupure de session en cours
-  d'exécution.
-- CI sous QEMU GNU/Hurd, pilotée par le sandbox
-  [gnu-ai/mistral-vm-debian-hurd](https://github.com/gnu-ai/mistral-vm-debian-hurd).
-- Documentation utilisateur (`docs/interface.md`, `docs/remote.md`)
-  et architecture (`docs/architecture.md`).
-- **Livrable** : version 1.0.
+- Deterministic translator tests (terminal-less POSIX suites),
+  client tests via pseudo-terminals.
+- Remote mode tests: test sshd on loopback, refused key, hot
+  revocation, session cut mid-execution.
+- CI under QEMU GNU/Hurd, driven by the
+  [gnu-ai/mistral-vm-debian-hurd](https://github.com/gnu-ai/mistral-vm-debian-hurd)
+  sandbox.
+- User documentation (`docs/interface.md`, `docs/remote.md`) and
+  architecture (`docs/architecture.md`).
+- **Deliverable**: version 1.0.
 
-### Phase 8 — Session distante de production (post-v1.0)
+### Phase 8 — Production remote session (post-v1.0)
 
-- Reconnexion et reprise : une coupure réseau en cours de requête ne
-  perd pas la requête — la trame `request` est rejouée et la session
-  reprend là où elle en était (l'état persistant reste dans
-  PostgreSQL, jamais dans le client ; pas de doublon en base).
-- Plusieurs utilisateurs simultanés côté serveur : un
-  `inference-serveur` par session SSH (phase 5), sans interférence ;
-  le registre de clés sert N utilisateurs nommés à la fois.
-- IHM de production : progrès de la requête en cours, état du cluster
-  et des instances affiché depuis `/orchestrate`, reprise de session
-  après reconnexion.
-- **Livrable** : client distant de production, version 1.1.
-- **Acceptation** : coupure + reconnexion → même résultat, requête non
-  dupliquée en base ; 2+ utilisateurs simultanés, résultats identiques
-  à l'exécution isolée ; aucun port ouvert hors sshd.
+- Reconnection and resume: a network cut during a request does not
+  lose the request — the `request` frame is replayed and the session
+  resumes where it left off (persistent state stays in PostgreSQL,
+  never in the client; no duplicates in the database).
+- Several simultaneous users server-side: one `inference-server` per
+  SSH session (phase 5), without interference; the key registry
+  serves N named users at once.
+- Production UI: progress of the current request, cluster and
+  instance state displayed from `/orchestrate`, session resume after
+  reconnection.
+- **Deliverable**: production remote client, version 1.1.
+- **Acceptance**: cut + reconnection → same result, request not
+  duplicated in the database; 2+ simultaneous users, results
+  identical to isolated execution; no port open besides sshd.
 
-### Phase 9 — Prompt `>` ancré dans `/db` : la réponse du LLM imposée par les données d'entraînement
+### Phase 9 — `>` prompt anchored in `/db`: the LLM answer imposed by training data
 
-- **Extension versionnée du contrat** (le trio de la section 3.3 reste
-  valide ; les champs ajoutés sont optionnels et annoncés par
-  `/inference/version`) :
-  - type 1 `request` : `params.grounded` (booléen) et
-    `params.context` (tableau d'extraits
-    `{ "source_url": …, "checksum": …, "excerpt": … }`, borné par
-    `params.max_excerpts`) ; la tâche passe à `answer` ;
-  - type 3 `result` : `sources` (tableau `{ "source_url", "checksum" }`
-    cités par l'agrégation) et `grounded` (`true` | `false` | `"empty"`
-    quand aucun extrait de `/db` ne correspond — jamais
-    d'hallucination silencieuse).
-- **Côté client** : au prompt `>`, un prompt préfixé par `?` (ex.
-  `? quelle est la procédure de sauvegarde`) ou la commande
-  `/grounded [question]` déclenche l'ancrage : recherche par mots-clés
-  dans `/db/training_data` (lecture POSIX paginée, dédup par checksum),
-  écriture de `/inference/params` (`grounded` + `context`), puis
-  soumission classique ; narration `→ search /db/training_data …` puis
-  `→ write /inference/params`. Sans préfixe, le prompt `>` reste libre.
-- **Équivalent POSIX pur** :
-  `echo '{"grounded": true}' | tee /inference/params` puis
-  `echo "…" | tee /inference/prompt` puis `cat /inference/request`.
-- **Réponse produite par le neurone** : la réponse n'est pas une chaîne
-  retrouvée dans `/db`, elle est **calculée par `neuron-translator`**
-  sur le matériau d'ancrage — exactement comme le fait déjà
-  `/entrainement` (`collect_neurons` sur `/llm1…N`,
-  `inf_text_to_vector`, `write input`, lecture de la section `Output:`
-  via `inf_parse_neuron_output`) : le prompt `?` et les extraits
-  retenus de `/db` sont vectorisés (même `inf_text_to_vector` que
-  `/entrainement`), écrits dans `input` de chaque `/llm1…N`, et la
-  sortie lue du neurone constitue la réponse ; les enregistrements
-  `/entrainement` (champ `output` de `training_data`) servent de
-  référence. La paire {prompt, context, sortie} produite est
-  réenregistrée dans `/db` (`training_data`) — la boucle
-  d'apprentissage se ferme.
-- **Côté orchestrateur** (fil des phases 3 et 5) : `params.context`
-  est distribué aux N instances `/llm1…N` — l'entrée de chaque neurone
-  est le prompt **plus** les extraits de `/db` vectorisés ;
-  l'agrégateur (vote majoritaire / moyenne, phase 1) combine les
-  sorties des neurones et exige les citations `sources` quand
-  `grounded` est vrai.
-- **Livrable** : contrat gelé (mise à jour de `SPEC.md`), client,
-  translator et orchestrateur implémentés, tests POSIX
-  (`make check` vert).
-- **Acceptation** : avec un corpus connu chargé par
-  `/learn`/`/entrainement` (donc présent dans `/db/training_data`), un
-  prompt `? …` produit une réponse du LLM fondée uniquement sur ces
-  données, avec `sources` citant `source_url` + checksum vérifiables
-  (`cat /db/training_data/<id>`) ; sans correspondance, le résultat
-  porte `grounded: "empty"` ; démo sur Debian GNU/Hurd (QEMU).
-- **Dépend de** : data-base phase 3 (`training_data` servie en lecture
-  paginée) et orchestrator phases 3–5.
+- **Versioned contract extension** (the section 3.3 trio stays valid;
+  added fields are optional and announced by `/inference/version`):
+  - type 1 `request`: `params.grounded` (boolean) and
+    `params.context` (array of excerpts
+    `{ "source_url": …, "checksum": …, "excerpt": … }`, bounded by
+    `params.max_excerpts`); the task becomes `answer`;
+  - type 3 `result`: `sources` (array `{ "source_url", "checksum" }`
+    cited by the aggregation) and `grounded` (`true` | `false` |
+    `"empty"` when no `/db` excerpt matches — never a silent
+    hallucination).
+- **Client side**: at the `>` prompt, a prompt prefixed by `?` (ex.
+  `? what is the backup procedure`) or the `/grounded [question]`
+  command triggers anchoring: keyword search in
+  `/db/training_data` (paginated POSIX read, checksum dedup),
+  writing of `/inference/params` (`grounded` + `context`), then
+  classic submission; narration `→ search /db/training_data …` then
+  `→ write /inference/params`. Without the prefix, the `>` prompt
+  stays free.
+- **Pure POSIX equivalent**:
+  `echo '{"grounded": true}' | tee /inference/params` then
+  `echo "…" | tee /inference/prompt` then `cat /inference/request`.
+- **Response produced by the neuron**: the response is not a string
+  found in `/db`, it is **computed by `neuron-translator`** on the
+  anchoring material — exactly as `/entrainement` already does
+  (`collect_neurons` on `/llm1…N`, `inf_text_to_vector`,
+  `write input`, reading of the `Output:` section via
+  `inf_parse_neuron_output`): the `?` prompt and the retained `/db`
+  excerpts are vectorized (same `inf_text_to_vector` as
+  `/entrainement`), written into the `input` of each `/llm1…N`, and
+  the output read from the neuron constitutes the response; the
+  `/entrainement` records (the `output` field of `training_data`)
+  serve as reference. The produced {prompt, context, output} pair is
+  recorded back into `/db` (`training_data`) — the learning loop
+  closes.
+- **Orchestrator side** (following phases 3 and 5): `params.context`
+  is distributed to the N instances `/llm1…N` — each neuron's input
+  is the prompt **plus** the vectorized `/db` excerpts; the
+  aggregator (majority vote / average, phase 1) combines the neuron
+  outputs and requires `sources` citations when `grounded` is true.
+- **Deliverable**: frozen contract (`SPEC.md` update), client,
+  translator and orchestrator implemented, POSIX tests (`make check`
+  green).
+- **Acceptance**: with a known corpus loaded via
+  `/learn`/`/entrainement` (hence present in `/db/training_data`), a
+  `? …` prompt produces an LLM answer based solely on that data, with
+  `sources` citing verifiable `source_url` + checksum
+  (`cat /db/training_data/<id>`); without a match, the result carries
+  `grounded: "empty"`; demo on Debian GNU/Hurd (QEMU).
+- **Depends on**: data-base phase 3 (`training_data` served paginated
+  for reading) and orchestrator phases 3–5.
 
-### Phase 10 — `/db` source de vérité pour `/reply` et la recherche
+### Phase 10 — `/db` as source of truth for `/reply` and search
 
-- `/reply [question]` interroge directement `/db` (recherche par
-  mots-clés servie par `data-base-translator`, lecture paginée de
-  `/db/training_data`) au lieu du seul cache local NDJSON ; la réponse
-  est la **sortie du neurone** — champ `output` des enregistrements
-  `/entrainement`, ou ré-exécution de `/llm1…N` sur les extraits
-  retrouvés (`inf_text_to_vector` → `write input` → lecture `Output:`)
-  ; ce cache, rempli par `/learn`, `/learn-code`, `/entrainement` et
-  `/hf sync`, n'est plus qu'un **miroir en lecture** de
+- `/reply [question]` queries `/db` directly (keyword search served
+  by `data-base-translator`, paginated read of `/db/training_data`)
+  instead of only the local NDJSON cache; the response is the
+  **neuron output** — the `output` field of `/entrainement` records,
+  or re-execution of `/llm1…N` on the matching excerpts
+  (`inf_text_to_vector` → `write input` → read `Output:`); this
+  cache, filled by `/learn`, `/learn-code`, `/entrainement` and
+  `/hf sync`, is now only a **read-only mirror** of
   `training_data`.
-- `/db search MOT…` sert la base elle-même ; `/db list [N]` et
-  `/db count` lisent `/db` directement.
-- **Livrable** : client réaligné, `SPEC.md` et page de manuel mis à
-  jour.
-- **Acceptation** : cache local vidé
-  (`rm "$HOME/.inference-training.ndjson"`), `/reply` répond toujours
-  depuis `/db` ; chaque réponse citée est relisible en POSIX pur via
+- `/db search WORD…` serves the database itself; `/db list [N]` and
+  `/db count` read `/db` directly.
+- **Deliverable**: realigned client, updated `SPEC.md` and man page.
+- **Acceptance**: local cache emptied
+  (`rm "$HOME/.inference-training.ndjson"`), `/reply` still answers
+  from `/db`; every cited answer is re-readable in pure POSIX via
   `/db/training_data/<id>`.
-- **Dépend de** : phase 9 + data-base phase 7 (lectures paginées
-  bornées de `training_data`).
+- **Depends on**: phase 9 + data-base phase 7 (bounded paginated
+  reads of `training_data`).
 
-### Phase 11 — Fidélité, métriques de grounding et boucle de mesure
+### Phase 11 — Fidelity, grounding metrics and measurement loop
 
-- Métriques persistées via `/db` et exposées dans `/db/status` :
-  taux de réponses `grounded: true` avec `sources` résolubles
-  (checksum vérifié côté `data-base-translator`), taux
-  `grounded: "empty"`, latence de la recherche, nombre d'extraits
-  injectés.
-- L'évaluateur de l'orchestrateur (phase 5, puis phase 7) pénalise
-  les sorties d'instances non ancrées quand `grounded` est vrai et
-  pondère l'agrégation en conséquence.
-- **Livrable** : métriques dans `/db/status`, politique de pénalité
-  dans l'agrégation, documentation.
-- **Acceptation** : sur un jeu étiqueté, la réponse ancrée bat la
-  réponse libre en fidélité mesurée (citations résolubles) ; toutes
-  les métriques sont lisibles en POSIX pur (`cat /db/status`).
-- **Dépend de** : phases 9–10 + orchestrator phase 5.
-- Le composant d'entraînement manquant est livré :
-  `scripts/train-from-db.py` lit `training_data` depuis `/db` (psql,
-  repli cache NDJSON), découpe les conversations en paires
-  question→réponse, entraîne le MLP sigmoïde (même forward et même
-  init déterministe que `neuron-translator`) par backprop, et émet un
-  `.nn` v2 chargeable (`echo 'load /tmp/model.nn' | tee /llm1`) — la
-  boucle se ferme : `/db` → `.nn` → `/llm1…N` → `/reply`.
+- Metrics persisted via `/db` and exposed in `/db/status`: rate of
+  `grounded: true` answers with resolvable `sources` (checksum
+  verified by `data-base-translator`), rate of `grounded: "empty"`,
+  search latency, number of injected excerpts.
+- The orchestrator's evaluator (phase 5, then phase 7) penalizes
+  outputs from unanchored instances when `grounded` is true and
+  weights the aggregation accordingly.
+- **Deliverable**: metrics in `/db/status`, penalty policy in the
+  aggregation, documentation.
+- **Acceptance**: on a labeled set, the anchored answer beats the
+  free answer in measured fidelity (resolvable citations); all
+  metrics are readable in pure POSIX (`cat /db/status`).
+- **Depends on**: phases 9–10 + orchestrator phase 5.
+- The missing training component is delivered:
+  `scripts/train-from-db.py` reads `training_data` from `/db` (psql,
+  NDJSON cache fallback), splits conversations into
+  question→answer pairs, trains the sigmoid MLP (same forward pass
+  and same deterministic init as `neuron-translator`) by backprop,
+  and emits a loadable `.nn` v2 (`echo 'load /tmp/model.nn' | tee
+  /llm1`) — the loop closes: `/db` → `.nn` → `/llm1…N` → `/reply`.
 
-### Phase 12 — Réponses façon LLM même sans cluster (délivrée, hors-ligne)
+### Phase 12 — LLM-style answers even without a cluster (delivered, offline)
 
-- Hors cluster (aucun `/llm<N>` monté), `/reply` ne dump plus
-  l'enregistrement brut tronqué à 2000 caractères :
-  `inf_training_answer` (`src/training.c`) compose une réponse courte
-  et ancrée — les meilleures phrases (score IDF des mots de la
-  question) des enregistrements NDJSON correspondants, ou une fenêtre
-  d'environ 240 caractères autour du premier mot-clé pour les
-  transcripts sans ponctuation — citée avec le `source_url` du record.
-- Le chemin neurone (`/llm1…N` via l'orchestrateur, phases 9–10) reste
-  la réponse LLM « pleine » ; cette phase est le palier hors-ligne,
-  livrée en attendant.
-- **Livrable** : `inf_training_answer` + 8 tests de contrat
-  (`test_contract` 44/44 OK), CHANGELOG à jour.
-- **Acceptation** : `make check` vert ; en `--batch` sur un cache NDJSON
-  connu, `/reply <question>` renvoie `réponse (ancrée sur <url>) :
-  <phrase courte>` et jamais le dump brut.
-- **Dépend de** : rien (fonctionne hors-ligne) ; remplacé à terme par
-  les phases 9–10 quand `/db` + `/llm1…N` sont servis.
-
----
-
-## 6. Contraintes et conventions techniques
-
-- **Langue du code et des commentaires** : anglais, style Claude
-  Delannoy (commentaires abondants), en cohérence avec
-  `neuron-translator` et `orchestrator-translator`.
-- **C23 / POSIX.1-2008**, bibliothèques Hurd (`trivfs` pour le MVP,
-  `netfs` pour l'arborescence complète de la section 3.4).
-- **Zéro allocation dans les chemins chauds** : les chemins d'affichage
-  réutilisent des buffers pré-alloués, cohérent avec les choix de
-  performance de la pile.
-- **Multitâche et multi-utilisateurs** : le translator doit accepter
-  plusieurs utilisateurs **simultanément** — un prompt, une
-  requête et une session par utilisateur, sans interférence entre
-  elles ; aucun état global non protégé ne doit sérialiser les
-  utilisateurs ; en mode distant, un serveur `inference` par
-  session SSH (section 3.5) porte cette exigence, le registre des
-  clés de `/db` servant plusieurs utilisateurs nommés à la fois.
-- **Pas de dépendance TUI** : ANSI + `termios` uniquement ; `NO_COLOR`
-  et les sorties non-TTY désactivent tout décor.
-- **Zéro bibliothèque de chiffrement** : le mode distant invoque le
-  binaire `ssh` (OpenSSH) et délègue tout le transport sécurisé ;
-  le mode local et le translator seul n'ont aucune dépendance
-  réseau.
-- **Interface muette côté translator, narration côté client** :
-  `/inference` n'expose que des données interprétables.
-- **Erreurs réseau ≠ erreurs POSIX** : un statut HTTP non-200 vu dans
-  un résultat est une donnée affichée en couleur d'information
-  (philosophie `httpfs`), jamais une erreur de l'interface.
-- **Clés SSH : standard OpenSSH** ; la partie privée ne quitte jamais
-  la machine de l'utilisateur, seules les clés publiques sont
-  enregistrées dans le registre PostgreSQL.
-- Chaque translator reste remplaçable : l'interface ne connaît que
-  les points de montage et les contrats, jamais les binaires de la
-  pile.
-
-### Stratégie de tests unitaires
-
-- **Harnais maison minimal** : macros `CHECK` et compteurs en
-  C23/POSIX, zéro framework externe — même convention que
-  `tests/test_neuron.c` (`neuron-translator`) et la suite
-  d'`httpfs-translator` ; `make check` est la cible standard, exigée
-  par les critères d'acceptation.
-- **Le noyau d'extraction d'abord** : détection d'URLs, détection de
-  tâche, extraction de paramètres — pur POSIX, sans terminal,
-  testable sur toute machine comme le noyau de neuron ; les tests
-  dérivent du contrat gelé (le JSON de la section 3.3), jamais de
-  l'implémentation.
-- **Le contrat POSIX est le premier test** :
-  `echo … | tee /inference/prompt && cat /inference/request` fait
-  partie de la suite, exécuté sur le translator réellement monté.
-- **Client sans décor parasite** : tests via pseudo-terminaux ; en
-  sortie non-TTY (tube ou fichier), aucun code ANSI ne doit fuir,
-  `NO_COLOR` est respecté.
-- **Mode distant isolé** : sshd de test sur boucle locale (clé
-  refusée, révocation à chaud, coupure de session) — jamais un
-  réseau réel dans la suite.
+- Off-cluster (no `/llm<N>` mounted), `/reply` no longer dumps the raw
+  record truncated to 2000 characters: `inf_training_answer`
+  (`src/training.c`) composes a short anchored answer — the best
+  sentences (IDF score of the question words) of the matching NDJSON
+  records, or a window of about 240 characters around the first
+  keyword for transcripts without punctuation — cited with the
+  record's `source_url`.
+- The neuron path (`/llm1…N` via the orchestrator, phases 9–10)
+  remains the "full" LLM answer; this phase is the offline tier,
+  delivered in the meantime.
+- **Deliverable**: `inf_training_answer` + 8 contract tests
+  (`test_contract` 44/44 OK), CHANGELOG up to date.
+- **Acceptance**: `make check` green; in `--batch` on a known NDJSON
+  cache, `/reply <question>` returns `answer (anchored on <url>): <short
+  sentence>` and never the raw dump.
+- **Depends on**: nothing (works offline); eventually replaced by
+  phases 9–10 when `/db` + `/llm1…N` are served.
 
 ---
 
-## 7. Jalons synthétiques
+## 6. Technical constraints and conventions
 
-| Phase | Contenu | Dépend de |
+- **Language of code and comments**: English, Claude Delannoy style
+  (abundant comments), consistent with `neuron-translator` and
+  `orchestrator-translator`.
+- **C23 / POSIX.1-2008**, Hurd libraries (`trivfs` for the MVP,
+  `netfs` for the full section 3.4 tree).
+- **Zero allocation in hot paths**: display paths reuse pre-allocated
+  buffers, consistent with the stack's performance choices.
+- **Multitasking and multi-user**: the translator must accept several
+  users **simultaneously** — one prompt, one request and one session
+  per user, without interference between them; no unprotected global
+  state may serialize users; in remote mode, one `inference` server
+  per SSH session (section 3.5) carries this requirement, the `/db`
+  key registry serving several named users at once.
+- **No TUI dependency**: ANSI + `termios` only; `NO_COLOR` and
+  non-TTY outputs disable all decoration.
+- **Zero encryption library**: remote mode invokes the `ssh` binary
+  (OpenSSH) and delegates the whole secure transport; local mode and
+  the translator alone have no network dependency.
+- **Silent interface on the translator side, narration on the client
+  side**: `/inference` only exposes interpretable data.
+- **Network errors ≠ POSIX errors**: a non-200 HTTP status seen in a
+  result is information displayed in info color (the `httpfs`
+  philosophy), never an interface error.
+- **SSH keys: standard OpenSSH**; the private part never leaves the
+  user's machine, only public keys are registered in the PostgreSQL
+  registry.
+- Each translator stays replaceable: the interface knows only the
+  mount points and the contracts, never the stack's binaries.
+
+### Unit testing strategy
+
+- **Minimal home-made harness**: `CHECK` macros and counters in
+  C23/POSIX, zero external framework — same convention as
+  `tests/test_neuron.c` (`neuron-translator`) and the
+  `httpfs-translator` suite; `make check` is the standard target,
+  required by the acceptance criteria.
+- **The extraction core first**: URL detection, task detection,
+  parameter extraction — pure POSIX, no terminal, testable on any
+  machine like the neuron core; tests derive from the frozen contract
+  (the section 3.3 JSON), never from the implementation.
+- **The POSIX contract is the first test**:
+  `echo … | tee /inference/prompt && cat /inference/request` is part
+  of the suite, run on the actually mounted translator.
+- **Client without parasitic decoration**: tests via
+  pseudo-terminals; on non-TTY output (pipe or file), no ANSI code
+  may leak, `NO_COLOR` is respected.
+- **Isolated remote mode**: test sshd on loopback (refused key, hot
+  revocation, session cut) — never a real network in the suite.
+
+---
+
+## 7. Synthetic milestones
+
+| Phase | Content | Depends on |
 |---|---|---|
-| 0 | Spécification, trio JSON, arborescence, mode distant SSH, clés | — |
-| 1 | MVP translator : prompt → `request` (mode local) | 0 |
-| 2 | Client `inference` : saisie, `$EDITOR`, narration | 1 |
-| 3 | Couleurs, animations, coloration, streaming | 2 |
-| 4 | Bout en bout avec `orchestrator-translator` | 1–3, orchestrateur 1–3 |
-| 5 | Mode distant : SSH, serveur par session, clés révocables, cluster | 0, 4 |
-| 6 | Historique, `replay`, sessions | 2–4 |
-| 7 | Durcissement, CI Hurd, v1.0 | 1–6 |
-| 8 | Production distante : reconnexion/reprise, multi-utilisateurs, v1.1 | 5, 7 | orchestrateur phase 7 |
-| 9 | Prompt `>` ancré dans `/db` : grounding, citations, `grounded:"empty"` | 0, 3 | data-base 3, orchestrateur 3–5 |
-| 10 | `/reply` et recherche servis par `/db` (source de vérité) | 9 | data-base 7 |
-| 11 | Fidélité, métriques de grounding, pénalité de l'évaluateur | 9–10 | orchestrateur 5 |
+| 0 | Specification, JSON trio, tree, remote SSH mode, keys | — |
+| 1 | MVP translator: prompt → `request` (local mode) | 0 |
+| 2 | Client `inference`: input, `$EDITOR`, narration | 1 |
+| 3 | Colors, animations, highlighting, streaming | 2 |
+| 4 | End to end with `orchestrator-translator` | 1–3, orchestrator 1–3 |
+| 5 | Remote mode: SSH, per-session server, revocable keys, cluster | 0, 4 |
+| 6 | History, `replay`, sessions | 2–4 |
+| 7 | Hardening, Hurd CI, v1.0 | 1–6 |
+| 8 | Remote production: reconnection/resume, multi-user, v1.1 | 5, 7 | orchestrator phase 7 |
+| 9 | `>` prompt anchored in `/db`: grounding, citations, `grounded:"empty"` | 0, 3 | data-base 3, orchestrator 3–5 |
+| 10 | `/reply` and search served by `/db` (source of truth) | 9 | data-base 7 |
+| 11 | Fidelity, grounding metrics, evaluator penalty | 9–10 | orchestrator 5 |
 
-La phase 1 de ce dépôt est un prérequis direct de la phase 3 de
-`orchestrator-translator` (acquisition réseau) : les deux fils de
-travail se synchronisent sur le contrat `/inference/request` gelé
-en phase 0. La phase 5 (mode distant) dépend du registre de clés
-SSH chez `data-base-translator` et n'invalide aucun contrat local :
-le trio JSON `request`/`status`/`result` reste l'invariant des deux
-modes, seul le transport diffère (fichiers locaux ou canal SSH).
+Phase 1 of this repo is a direct prerequisite of phase 3 of
+`orchestrator-translator` (network acquisition): the two work
+threads synchronize on the `/inference/request` contract frozen in
+phase 0. Phase 5 (remote mode) depends on the key registry at
+`data-base-translator` and invalidates no local contract: the JSON
+trio `request`/`status`/`result` remains the invariant of both modes,
+only the transport differs (local files or SSH channel).

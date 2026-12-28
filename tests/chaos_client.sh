@@ -2,28 +2,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
 #
-# chaos_client.sh — campagne de chaos reproductible pour le client `inference`
+# chaos_client.sh — reproducible chaos campaign for the `inference` client
 # (inference-translator/src/{client,cmds,nodeio,history,training}.c).
 #
-# RAYON D'IMPACT (blast radius), borné et documenté:
-#   UNIQUEMENT un arbre factice dans $WORK = mktemp -d /tmp/gnuai-chaos.XXXXXX.
-#   Aucun montage réel (/db, /llm1, /inference, /orchestrate) n'est touché:
-#   le client est lancé avec --mount/--db/--orchestrate vers $WORK.  Les sondes
-#   /llm1..16 du client sont des chemins absolus: sur un hôte sans montage
-#   elles rendent ENOENT (cas "nœud absent").
+# BLAST RADIUS, bounded and documented:
+#   ONLY a fake tree in $WORK = mktemp -d /tmp/gnuai-chaos.XXXXXX.
+#   No real mount (/db, /llm1, /inference, /orchestrate) is touched:
+#   the client is launched with --mount/--db/--orchestrate pointing at $WORK.
+#   The client's /llm1..16 probes are absolute paths: on a host without mounts
+#   they return ENOENT (the "node absent" case).
 #
-# KILL-SWITCH (arrêt d'urgence): trap cleanup EXIT INT TERM — tue tous les
-#   processus lancés et rm -rf $WORK; chaque invocation du client est bornée
-#   par `timeout $TMO`.
+# KILL-SWITCH (emergency stop): trap cleanup EXIT INT TERM — kills all
+#   launched processes and rm -rf $WORK; each client invocation is bounded
+#   by `timeout $TMO`.
 #
-# Usage:  sh tests/chaos_client.sh                     # campagne complète
-#         CHAOS_ONLY=C2,C3 sh tests/chaos_client.sh    # sélection
-#         CHAOS_TIMEOUT=15 sh tests/chaos_client.sh     # timeout par cas
+# Usage:  sh tests/chaos_client.sh                     # full campaign
+#         CHAOS_ONLY=C2,C3 sh tests/chaos_client.sh    # selection
+#         CHAOS_TIMEOUT=15 sh tests/chaos_client.sh     # per-case timeout
 #
-# Verdicts: PASS = dégradation gracieuse (rc 0 + message clair)
-#           HANG = client gelé, tué par timeout (rc 124) -> faille
-#           CRASH = mort par signal (rc >= 128)          -> faille grave
-#           INFO = observation comportementale
+# Verdicts: PASS = graceful degradation (rc 0 + clear message)
+#           HANG = client frozen, killed by timeout (rc 124) -> flaw
+#           CRASH = death by signal (rc >= 128)             -> severe flaw
+#           INFO = behavioral observation
 
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -45,7 +45,7 @@ trap cleanup EXIT INT TERM
 [ -x "$INF_BIN" ] || { echo "missing $INF_BIN (run make)" >&2; exit 1; }
 
 PASS_N=0; FAIL_N=0; HANG_N=0; INFO_N=0
-verdict() { # verdict <PASS|HANG|CRASH|INFO> <cas> <détail>
+verdict() { # verdict <PASS|HANG|CRASH|INFO> <case> <detail>
     case $1 in
         PASS)  PASS_N=$((PASS_N+1));  printf 'PASS  %-26s %s\n' "$2" "$3";;
         HANG)  HANG_N=$((HANG_N+1));  printf 'HANG  %-26s %s\n' "$2" "$3";;
@@ -75,7 +75,7 @@ run_client() { # <arbre> <fichier-cmds>; sortie -> $T/last.out, rc -> RC
     RC=$?
 }
 
-classify() { # <cas> <rc> <détail>
+classify() { # <case> <rc> <detail>
     if [ "$2" -eq 124 ]; then verdict HANG "$1" "$3 (timeout ${TMO}s)"
     elif [ "$2" -ge 128 ]; then verdict CRASH "$1" "$3 (signal $(( $2 - 128 )))"
     else verdict PASS "$1" "$3 (rc=$2)"; fi
@@ -96,21 +96,21 @@ case ,$CASES, in *,C1a,*) # /db absent: /db status + /db count (pas de /reply)
 ;;
 esac
 
-case ,$CASES, in *,C1b,*) # /db absent + /reply -> fallback psql SANS timeout
+case ,$CASES, in *,C1b,*) # /db absent + /reply -> psql fallback WITHOUT timeout
     t=$(mk_tree c1b); rm -f "$t/db"
     printf '/reply bonjour\n/quit\n' > "$t/in"
     run_client "$t" "$t/in"; out=$(cat "$t/last.out"); rc=$RC
-    # db_load_records (cmds.c:3820) termine par popen("psql ... select
-    # row_to_json(t) from training_data ...") sans LIMIT ni timeout: mesure
-    # locale = ~36 s pour 1 364 315 lignes.  Avec TMO=15 -> HANG.
+    # db_load_records (cmds.c:3820) ends with popen("psql ... select
+    # row_to_json(t) from training_data ...") with no LIMIT and no timeout:
+    # local measurement = ~36 s for 1,364,315 rows.  With TMO=15 -> HANG.
     classify C1b-db-absent-reply-psql "$rc" \
       "repli psql pleine table sans timeout (mesuré ~36 s / 1,36 M lignes)"
 ;;
 esac
 
-case ,$CASES, in *,C2,*) # /db gelé en écriture (FIFO sans lecteur)
-    # Sur Hurd: kill -9 du translator monté -> le RPC io_write ne répond
-    # jamais.  Sur l'hôte, un FIFO sans lecteur reproduit le blocage au open.
+case ,$CASES, in *,C2,*) # /db frozen on write (FIFO without reader)
+    # On Hurd: kill -9 of the mounted translator -> the io_write RPC never
+    # answers.  On the host, a FIFO without reader reproduces the blocking open.
     t=$(mk_tree c2); rm -f "$t/db"; mkfifo "$t/db"
     printf '/db status\n/quit\n' > "$t/in"
     run_client "$t" "$t/in"; out=$(cat "$t/last.out"); rc=$RC
@@ -118,9 +118,9 @@ case ,$CASES, in *,C2,*) # /db gelé en écriture (FIFO sans lecteur)
 ;;
 esac
 
-case ,$CASES, in *,C3,*) # /db accepté mais muet (read bloquant)
+case ,$CASES, in *,C3,*) # /db accepted but mute (blocking read)
     t=$(mk_tree c3); rm -f "$t/db"; mkfifo "$t/db"
-    exec 8<>"$t/db"          # FIFO tenu ouvert: write OK, read bloqué
+    exec 8<>"$t/db"          # FIFO held open: write OK, read blocked
     printf '/db status\n/quit\n' > "$t/in"
     run_client "$t" "$t/in"; out=$(cat "$t/last.out"); rc=$RC
     exec 8>&- 8<&-
@@ -129,7 +129,7 @@ case ,$CASES, in *,C3,*) # /db accepté mais muet (read bloquant)
 ;;
 esac
 
-case ,$CASES, in *,C4,*) # pompe /db morte, nœud = fichier ordinaire (host)
+case ,$CASES, in *,C4,*) # /db pump dead, node = regular file (host)
     t=$(mk_tree c4); : > "$t/db"
     printf '/db status\n/quit\n' > "$t/in"
     run_client "$t" "$t/in"; out=$(cat "$t/last.out"); rc=$RC
@@ -155,7 +155,7 @@ case ,$CASES, in *,C5,*) # /llm1..16 absents, /db/training_data lisible -> repli
 ;;
 esac
 
-case ,$CASES, in *,C6,*) # prompt 1 Mo en batch: découpage fgets(8192)
+case ,$CASES, in *,C6,*) # 1 MB prompt in batch: fgets(8192) splitting
     t=$(mk_tree c6); : > "$t/db"
     { python3 -c 'import sys; sys.stdout.write("x"*1000000+"\n")'
       printf '/submit\n/quit\n'; } > "$t/in"
@@ -202,7 +202,7 @@ case ,$CASES, in *,C9,*) # /orchestrate muet (FIFO tenu ouvert, comme C3)
 ;;
 esac
 
-case ,$CASES, in *,C10,*) # prompt 1 Mo côté translator (--root)
+case ,$CASES, in *,C10,*) # 1 MB prompt on the translator side (--root)
     t=$(mk_tree c10)
     "$ENG_BIN" --root "$t/inference" >/dev/null 2>&1 & PIDS="$PIDS $!"
     sleep 1
@@ -233,7 +233,7 @@ case ,$CASES, in *,C11,*) # SIGTERM pendant un batch -> pas de handler en batch
 ;;
 esac
 
-case ,$CASES, in *,C12,*) # /db monté mais PG mort: EIO propre, translator vivant
+case ,$CASES, in *,C12,*) # /db mounted but PG dead: clean EIO, translator alive
     [ -x "$DB_BIN" ] || { verdict INFO C12-db-pg-mort "db-translator non compilé, sauté"; }
     if [ -x "$DB_BIN" ]; then
         out=$(echo '{"status": true}' | timeout 5 "$DB_BIN" \

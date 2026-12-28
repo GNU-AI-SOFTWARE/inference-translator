@@ -8,85 +8,85 @@ General Public License as published by the Free Software Foundation,
 either version 3 of the License, or (at your option) any later version.
 -->
 
-# INSTALL — compiler et installer `inference-translator`
+# INSTALL — build and install `inference-translator`
 
-`inference-translator` est un projet autotools en C23. Sur **GNU/Hurd**
-il produit le translator POSIX monté sur `/inference` ; sur tout autre
-hôte il produit un binaire de vérification portable plus le client
-interactif `inference`.
+`inference-translator` is an autotools project in C23. On **GNU/Hurd**
+it produces the POSIX translator mounted on `/inference`; on any other
+host it produces a portable verification binary plus the interactive
+`inference` client.
 
-## 1. Prérequis
+## 1. Prerequisites
 
-Commun : un compilateur C23 (`gcc` récent), `make`, autoconf, automake,
+Common: a C23 compiler (recent `gcc`), `make`, autoconf, automake,
 libtool.
 
-- **Debian GNU/Linux** :
+- **Debian GNU/Linux**:
   ```sh
   sudo apt install build-essential autoconf automake libtool libncurses-dev
   ```
-  (`libncurses-dev` est optionnel : sans lui, le prototype `--cli` est
-  simplement absent.)
-- **Debian GNU/Hurd** (dans la VM, voir `hurd-vm/README.md`) :
+  (`libncurses-dev` is optional: without it, the `--cli` prototype is
+  simply absent.)
+- **Debian GNU/Hurd** (in the VM, see `hurd-vm/README.md`):
   ```sh
   apt update
   apt install build-essential gcc hurd-dev gnumach-dev git make autoconf automake libtool
   ```
-  Note : sur hurd-amd64, `hurd-dev` installe `idvec.h` dans
-  `/usr/include/x86_64-gnu/` et non `/usr/include/hurd/` ; si la
-  compilation échoue sur `hurd/idvec.h`, faire :
+  Note: on hurd-amd64, `hurd-dev` installs `idvec.h` into
+  `/usr/include/x86_64-gnu/` and not `/usr/include/hurd/`; if the
+  build fails on `hurd/idvec.h`, do:
   ```sh
   ln -sf /usr/include/x86_64-gnu/idvec.h /usr/include/hurd/idvec.h
   ```
 
-## 2. Compilation
+## 2. Build
 
 ```sh
-./autogen.sh                 # ou : autoreconf -i
-./configure                  # ajoutez --prefix=/usr si besoin (défaut /usr/local)
+./autogen.sh                 # or: autoreconf -i
+./configure                  # add --prefix=/usr if needed (default /usr/local)
 make
-make check                   # suite de tests (test_contract, test_fs, test_cli, test_posix)
-sudo make install            # binaires + page de man
+make check                   # test suite (test_contract, test_fs, test_cli, test_posix)
+sudo make install            # binaries + man page
 ```
 
-Ou en une fois, installation automatique :
+Or in one go, automatic installation:
 
 ```sh
-./scripts/install.sh                 # installe les dépendances si root, compile, teste, installe
-./scripts/install.sh --no-check      # sans la suite de tests
-./scripts/install.sh --prefix=/usr   # change le préfixe d'installation
+./scripts/install.sh                 # installs the dependencies if root, builds, tests, installs
+./scripts/install.sh --no-check      # without the test suite
+./scripts/install.sh --prefix=/usr   # changes the install prefix
 ./scripts/install.sh --help
 ```
 
-## 3. Ce qui est installé
+## 3. What is installed
 
-| Fichier | Rôle |
+| File | Role |
 |---|---|
-| `/usr/local/bin/inference-translator` | Sur Hurd : le translator `/inference`. Ailleurs : binaire de vérification (`--version`, `--help`, `--cli`). |
-| `/usr/local/bin/inference` | Client interactif (`inference --mount /inference`, voir `/help` dans le client et `man inference`). |
-| `/usr/local/share/man/man1/inference.1` | Page de man `inference(1)`. |
+| `/usr/local/bin/inference-translator` | On Hurd: the `/inference` translator. Elsewhere: verification binary (`--version`, `--help`, `--cli`). |
+| `/usr/local/bin/inference` | Interactive client (`inference --mount /inference`, see `/help` in the client and `man inference`). |
+| `/usr/local/share/man/man1/inference.1` | Man page `inference(1)`. |
 
-## 4. Utilisation sur GNU/Hurd
+## 4. Usage on GNU/Hurd
 
 ```sh
 mkdir -p /inference
 settrans -a /inference /usr/local/bin/inference-translator
 
 echo "résume https://example.org/article" > /inference/prompt
-cat /inference/request        # requête JSON du contrat v1
+cat /inference/request        # v1 contract JSON request
 cat /inference/status         # parsed
 
-inference --mount /inference  # client interactif (/help, /submit, /fetch URL, /stats, /quit)
+inference --mount /inference  # interactive client (/help, /submit, /fetch URL, /stats, /quit)
 ```
 
-La pile complète (orchestrateur, neurones, httpfs) se monte avec
-`hurd-vm/launch_inference.py` — voir `hurd-vm/README.md`.
+The full stack (orchestrator, neurons, httpfs) is mounted by
+`hurd-vm/launch_inference.py` — see `hurd-vm/README.md`.
 
-## 5. Test dans une VM GNU/Hurd (QEMU)
+## 5. Test in a GNU/Hurd VM (QEMU)
 
-Voir `hurd-vm/README.md` : image cdimage, `hurd_vm.py`, injection des
-sources (`inject-src.sh`) ou clone réseau, puis `guest-inference.sh`.
+See `hurd-vm/README.md`: cdimage, `hurd_vm.py`, source injection
+(`inject-src.sh`) or network clone, then `guest-inference.sh`.
 
-## 6. Désinstallation
+## 6. Uninstall
 
 ```sh
 sudo make uninstall

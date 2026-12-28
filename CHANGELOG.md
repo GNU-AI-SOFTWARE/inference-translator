@@ -10,282 +10,284 @@ either version 3 of the License, or (at your option) any later version.
 
 # CHANGELOG — Inference Translator
 
-Format « Keep a Changelog », versionnage sémantique. Les contrats gelés
-de `SPEC.md` ne changent jamais silencieusement : toute évolution passe
-par un bump de `version`.
+"Keep a Changelog" format, semantic versioning. The contracts frozen
+in `SPEC.md` never change silently: any evolution goes through a
+`version` bump.
 
 ## [0.2.2] — 2026-12-21
 
 ## [0.2.0] — 2026-12-08
 
 ### Fixed
-- ingest-release.py : fail-closed sur les signatures (.sig sans RELEASE_PUBKEY = rejet rc=4 ; release non signée refusée sans --allow-unsigned) ; tri sémver des versions ; échappement SQL de repo/version
-- train-from-db.py : load_nn rejette le v3 sparse ; write_nn écrit reset_potential à l'offset C 24 (les .nn v5 émis rechargent correctement)
+- ingest-release.py: fail-closed on signatures (.sig without RELEASE_PUBKEY = rejection rc=4; unsigned release refused without --allow-unsigned); semantic version sorting; SQL escaping of repo/version
+- train-from-db.py: load_nn rejects sparse v3; write_nn writes reset_potential at C offset 24 (the emitted .nn v5 reload correctly)
 
 ## [0.1.1] — 2026-11-22
 
 ## [Unreleased]
 
-### Ajouté (post-0.1.2)
+### Added (post-0.1.2)
 
-- **Trainer v5 (C2)** : `train-from-db.py` émet du `.nn` v5 (payload v4 +
-  trailer TRN5 : lr, epochs, loss finale), lit les transcriptions
-  `agent://run-N`, `--archive` versionne le modèle dans `models`
-- **Sécurité** : le trainer est lancé en fork/execvp (plus de `system()`,
-  plus d'injection shell via --out/--cache/--topology) ; stash stdin borné
-- `tests/test_security.sh` : régression d'injection + entrées hostiles
+- **Trainer v5 (C2)**: `train-from-db.py` emits `.nn` v5 (v4 payload +
+  TRN5 trailer: lr, epochs, final loss), reads `agent://run-N`
+  transcripts, `--archive` versions the model into `models`
+- **Security**: the trainer is launched with fork/execvp (no more
+  `system()`, no more shell injection via --out/--cache/--topology);
+  bounded stdin stash
+- `tests/test_security.sh`: injection regression + hostile inputs
 
-### Ajouté
+### Added
 
-- **`/reply` façon LLM même sans neurone** : quand aucun `/llm<N>` n'est
-  monté, la réponse n'est plus l'extrait brut tronqué à 2000 caractères :
-  `inf_training_answer` (`src/training.c`) compose une réponse courte et
-  ancrée à partir des meilleures phrases (score IDF des mots de la
-  question) des enregistrements NDJSON correspondants, citée avec leur
-  `source_url`. Les passages sans ponctuation (transcripts) sont fenêtrés
-  (~240 caractères) autour du premier mot de la question, suivis de « … ».
-  Le dump brut reste le repli si aucune phrase ne matche.
+- **LLM-style `/reply` even without a neuron**: when no `/llm<N>` is
+  mounted, the answer is no longer the raw excerpt truncated to 2000
+  characters: `inf_training_answer` (`src/training.c`) composes a short
+  anchored answer from the best sentences (IDF score of the question
+  words) of the matching NDJSON records, cited with their `source_url`.
+  Passages without punctuation (transcripts) are windowed (~240
+  characters) around the first word of the question, followed by "…".
+  The raw dump remains the fallback if no sentence matches.
 
-### Modifié
+### Changed
 
-- **Reset de version à 0.1.0** : la v1.0.0 avait été coupée par le tail d'un
-  bootstrap raté (avant le merge des PRs de versioning). `VERSION` repasse à
-  0.1.0, la section `## [1.0.0]` est retirée et le tag `v1.0.0` supprimé ;
-  le versionnage itératif repart de 0.1.0 → 0.1.1 → …
+- **Version reset to 0.1.0**: v1.0.0 had been cut by the tail of a failed
+  bootstrap (before the versioning PRs were merged). `VERSION` goes
+  back to 0.1.0, the `## [1.0.0]` section is removed and the `v1.0.0` tag
+  deleted; iterative versioning restarts from 0.1.0 → 0.1.1 → …
 
-### Corrigé
+### Fixed
 
-- **Tests** : `test_posix.sh` ne fait plus SKIP 77 sur les hôtes non-Hurd —
-  le binaire portable gagne un mode `--root DIR` (`src/main.c`) qui
-  matérialise le moteur de nœuds `inf_fs` en fichiers sous `DIR`, et le
-  test y exécute les mêmes vérifications POSIX (attentes pollées ~6 s,
-  instantanées sur un vrai montage). Sur Hurd, comportement inchangé.
-  `src/cli.c` : guard `#ifndef INF_PROMPT_MAX` et `narrate()` sans warnings
-  `strncpy` (memmove/memcpy bornés).
+- **Tests**: `test_posix.sh` no longer SKIPs 77 on non-Hurd hosts —
+  the portable binary gains a `--root DIR` mode (`src/main.c`) that
+  materializes the `inf_fs` node engine as files under `DIR`, and the
+  test runs the same POSIX checks there (polled waits ~6 s, instant on
+  a real mount). On Hurd, behavior unchanged. `src/cli.c`: `#ifndef
+  INF_PROMPT_MAX` guard and `narrate()` without `strncpy` warnings
+  (bounded memmove/memcpy).
 
-- **Client** : `src/client.c` n'incluait pas `<config.h>`, donc `VERSION`
-  retombait sur le fallback codé en dur `"0.1.0"` — le client affichait
-  0.1.0 pendant que le translator affichait 0.1.1 (vu dans le log de la VM
-  Hurd). `PACKAGE_VERSION` de `config.h` est désormais utilisé.
+- **Client**: `src/client.c` did not include `<config.h>`, so `VERSION`
+  fell back to the hard-coded `"0.1.0"` — the client displayed 0.1.0
+  while the translator displayed 0.1.1 (seen in the Hurd VM log).
+  `PACKAGE_VERSION` from `config.h` is now used.
 
-- **Build** : `install.sh` déplacé vers `scripts/install.sh` — la racine
-  étant le aux-dir d'autoconf, automake ≥ 1.17 transformait
-  « 'install.sh' is an anachronism » en erreur dure et cassait
-  `autoreconf -i` / `autogen.sh`. Le tarball injecté dans la VM partait
-  alors avec des `Makefile.in` périmés et `make` y mourait sur
-  `missing automake-1.17`. `Makefile.am`, `configure.ac`, `INSTALL.md`,
-  `INSTALL-EN.md` mis à jour.
-- **hurd-vm** : `guest-inference.sh` exige désormais un système de build
-  pré-généré complet (`configure`, `Makefile.in`, `config.h.in` —
-  marqueur `GUEST-BUILD-KO` sinon) et normalise les timestamps après
-  extraction : `make` ne tente plus jamais de régénérer `configure` /
-  `Makefile.in` dans le guest (image sans autotools).
+- **Build**: `install.sh` moved to `scripts/install.sh` — the root
+  being autoconf's aux-dir, automake ≥ 1.17 turned "'install.sh' is an
+  anachronism" into a hard error and broke `autoreconf -i` /
+  `autogen.sh`. The tarball injected into the VM then shipped stale
+  `Makefile.in` and `make` died on `missing automake-1.17` there.
+  `Makefile.am`, `configure.ac`, `INSTALL.md`, `INSTALL-EN.md` updated.
+- **hurd-vm**: `guest-inference.sh` now requires a complete pre-generated
+  build system (`configure`, `Makefile.in`, `config.h.in` — marker
+  `GUEST-BUILD-KO` otherwise) and normalizes timestamps after
+  extraction: `make` never again tries to regenerate `configure` /
+  `Makefile.in` in the guest (image without autotools).
 
-- **pty de test (GNU/Hurd)** : `test_client.sh` échouait sur Hurd via ptyrun.
-  Deux mécanismes Hurd en cause : (a) tant que rien n'a été écrit sur le
-  master, le côté esclave ne progresse pas (les variantes qui retenaient
-  l'stdin en attendant la première sortie du fils produisaient des sessions
-  pty complètement vides) ; (b) au clear de `ICANON`, le serveur pty Hurd
-  peut jeter la file canonique, d'où la perte de la première ligne pipée
-  (`/submit` à buffer vide). Correctifs : `tests/ptyrun.c` revient à
-  l'écriture immédiate sur le master (plus de gate, plus de timeout de
-  poll) avec un mode `PTYRUN_DEBUG=1` ; `src/client.c` draine avant le
-  `tcsetattr` raw l'entrée déjà arrivée (`FIONREAD` + `read` en mode
-  canonique, sans bloquer) dans un stash que `read_line` consomme d'abord —
-  la 1re ligne pipée survit donc au flush. `tests/test_client.sh` dump les
-  captures pty (`cat -v`) dans le log en cas d'échec. Vérifié en local
-  (Linux) : ptyrun forcé et `script(1)` OK.
+- **Test pty (GNU/Hurd)**: `test_client.sh` failed on Hurd via ptyrun.
+  Two Hurd mechanisms at play: (a) until something is written on the
+  master, the slave side does not progress (variants that held stdin
+  waiting for the child's first output produced completely empty pty
+  sessions); (b) on clearing `ICANON`, the Hurd pty server may drop
+  the canonical queue, hence the loss of the first piped line
+  (`/submit` with an empty buffer). Fixes: `tests/ptyrun.c` goes back to
+  immediate writes on the master (no more gate, no more poll timeout)
+  with a `PTYRUN_DEBUG=1` mode; `src/client.c` drains before the raw
+  `tcsetattr` the input that already arrived (`FIONREAD` + `read` in
+  canonical mode, non-blocking) into a stash that `read_line` consumes
+  first — the first piped line thus survives the flush.
+  `tests/test_client.sh` dumps the pty captures (`cat -v`) into the log
+  on failure. Verified locally (Linux): forced ptyrun and `script(1)` OK.
 
-- **`tests/test_fs.c`** : le nœud `version` était comparé à une version
-  codée en dur (`"0.1.0"`) — le test cassait à chaque bump (v1.0.0). Il
-  attend désormais la macro `VERSION` (via `PACKAGE_VERSION`/`config.h`),
-  comme le rend `src/fs.c`. Vérifié : 29/29 avec `PACKAGE_VERSION` absent,
-  `1.0.0` et `0.1.2`.
+- **`tests/test_fs.c`**: the `version` node was compared to a
+  hard-coded version (`"0.1.0"`) — the test broke at each bump
+  (v1.0.0). It now expects the `VERSION` macro (via
+  `PACKAGE_VERSION`/`config.h`), as rendered by `src/fs.c`. Verified:
+  29/29 with `PACKAGE_VERSION` absent, `1.0.0` and `0.1.2`.
 
-### Ajouté
+### Added
 
-- **Versionnage itératif** : `scripts/release.sh iterate` (bump patch auto à
-  chaque itération : 0.1.0 → 0.1.1 → 0.1.2 …, `--all` pour toute la pile),
-  helper `scripts/version.sh` (`--next`, `--check`), doc `docs/VERSIONING.md`
-  (section « Versionnage itératif »).
-- **Phase 3 (client riche)** : coloration syntaxique du prompt et des JSON
-  (`inf_json_highlight`, `inf_text_highlight`), spinner pendant `/submit`,
-  statuts colorés, retour arrière UTF-8 corrigé (`del_char`),
-  redessin atomique de la ligne.
-- **`/learn [URL...]`** : enregistre les pages téléchargées comme
-  éléments d'entraînement dans `/db` (table `training_data` :
-  `source_url`, `http_status`, `content`, `checksum` SHA-256 anti-doublon) ;
-  `--db DIR` / `$INFERENCE_DB`, SHA-256 autonome et `inf_html_to_text` dans
-  le cœur pur.
-- **`/read-code URL`** : détection du langage (extension puis shebang) et
-  aperçu coloré (`inf_lang_detect`, `inf_code_highlight`) ;
-  `inf_url_trim` retire la ponctuation finale des URL (`https://x.org,`).
-- **`/learn-code URL`** : `/read-code` puis persistance du code dans `/db`.
-- **Phase 4 (côté client) `/watch`** : surveille `/orchestrate`
-  (`--orchestrate DIR` / `$INFERENCE_ORCH`) : polling du statut (type 2,
-  instances affichées en couleur) jusqu'à l'état terminal, puis
-  résultat agrégé (type 3) en JSON coloré avec `output` affiché
-  façon machine à écrire et `confidence` colorée. Lecture des
-  sous-nœuds `/orchestrate/{status,result}` (phase 2+) avec repli sur le
-  protocole de commandes phase 1 (`{"command":"status"}`). L'interface
-  n'écrit jamais de descripteur de run dans `/orchestrate` (contrat gelé).
-- **Extraction JSON** dans le cœur pur : `inf_json_str_field`,
-  `inf_json_num_field` (tests 51/51, contrat 36/36 — 12 commandes slash).
-- **Phase 6 (historique de session)** : chaque ligne acceptée est
-  enregistrée dans `$HOME/.history` (défaut ; `--history FILE` /
-  `$INFERENCE_HISTORY`, mode 0600, dédoublonnage des doublons consécutifs
-  façon `HISTCONTROL=ignoredups`) et rappelable par **flèche haut/bas**
-  comme un terminal TTY (la ligne en cours est préservée puis restaurée) ;
-  commande **`/history`** (13e commande slash) ; cœur pur
-  `inf_history_*` testé (64/64, contrat 36/36 — 13 commandes).
-- **`/uptime`** (14e commande slash) : version du client, version du
-  translator (lue dans `<montage>/version`) et uptime de la session ;
-  formateur pur `inf_format_uptime` testé (106/106, contrat 36/36 — 19
-  commandes). Documentation à jour : `inference(1)` (options `--db`,
-  `--orchestrate`, `--history`, commandes `/learn` `/read-code`
-  `/learn-code` `/watch` `/history` `/uptime`, flèches haut/bas,
+- **Iterative versioning**: `scripts/release.sh iterate` (automatic
+  patch bump at each iteration: 0.1.0 → 0.1.1 → 0.1.2 …, `--all` for
+  the whole stack), helper `scripts/version.sh` (`--next`, `--check`),
+  doc `docs/VERSIONING.md` (section "Iterative versioning").
+- **Phase 3 (rich client)**: syntax highlighting of the prompt and of
+  JSON (`inf_json_highlight`, `inf_text_highlight`), spinner during
+  `/submit`, colored statuses, UTF-8 backspace fixed (`del_char`),
+  atomic line redraw.
+- **`/learn [URL...]`**: records downloaded pages as training items in
+  `/db` (table `training_data`: `source_url`, `http_status`, `content`,
+  SHA-256 checksum anti-duplicate); `--db DIR` / `$INFERENCE_DB`,
+  standalone SHA-256 and `inf_html_to_text` in the pure core.
+- **`/read-code URL`**: language detection (extension then shebang)
+  and colored preview (`inf_lang_detect`, `inf_code_highlight`);
+  `inf_url_trim` removes trailing punctuation from URLs
+  (`https://x.org,`).
+- **`/learn-code URL`**: `/read-code` then persists the code into `/db`.
+- **Phase 4 (client side) `/watch`**: watches `/orchestrate`
+  (`--orchestrate DIR` / `$INFERENCE_ORCH`): status polling (type 2,
+  instances displayed in color) until the terminal state, then the
+  aggregated result (type 3) in colored JSON with `output` displayed
+  typewriter-style and colored `confidence`. Reading the
+  `/orchestrate/{status,result}` sub-nodes (phase 2+) with fallback to
+  the phase 1 command protocol (`{"command":"status"}`). The interface
+  never writes a run descriptor into `/orchestrate` (frozen contract).
+- **JSON extraction** in the pure core: `inf_json_str_field`,
+  `inf_json_num_field` (tests 51/51, contract 36/36 — 12 slash
+  commands).
+- **Phase 6 (session history)**: each accepted line is recorded in
+  `$HOME/.history` (default; `--history FILE` /
+  `$INFERENCE_HISTORY`, mode 0600, consecutive duplicate removal like
+  `HISTCONTROL=ignoredups`) and recallable with **up/down arrows** like
+  a TTY terminal (the current line is preserved then restored);
+  **`/history`** command (13th slash command); pure core
+  `inf_history_*` tested (64/64, contract 36/36 — 13 commands).
+- **`/uptime`** (14th slash command): client version, translator
+  version (read from `<mount>/version`) and session uptime; pure
+  formatter `inf_format_uptime` tested (106/106, contract 36/36 — 19
+  commands). Documentation up to date: `inference(1)` (options `--db`,
+  `--orchestrate`, `--history`, commands `/learn` `/read-code`
+  `/learn-code` `/watch` `/history` `/uptime`, up/down arrows,
   variables `INFERENCE_DB`/`INFERENCE_ORCH`/`INFERENCE_HISTORY`).
-- **`/reply [question]`** (15e commande slash) : répond selon les données
-  d'entraînement — recherche par mots-clés (`inf_training_search`) dans le
-  cache local NDJSON (`$INFERENCE_TRAINING`, défaut
-  `$HOME/.inference-training.ndjson`), rempli par `/learn`, `/learn-code`
-  et `/entrainement` ; les enregistrements `/entrainement` répondent par la
-  sortie du neurone (champ `output`).
-- **`/sigmoid`** (16e commande) : visualise l'état des neurones montés
-  `/llm1..N` — sorties courantes lues sur chaque nœud, activation sigmoïde
-  et barre ASCII par sortie (`inf_parse_neuron_output`, `inf_sigmoid`,
-  `inf_sigmoid_render`, nouveau module `src/neuron.c`).
-- **`/entrainement URL|hf://… [dir]`** (17e commande) : télécharge la page
-  (ex. `https://huggingface.co/datasets`) **ou un dépôt `hf://`** (ex.
-  `hf://buckets/clairemariecoralie/cyber-security-bucket`, fichiers
-  téléchargés dans `[dir]`, défaut `./data`, comme `hf sync ./data hf://…`),
-  découpe en extraits, fait passer chaque extrait par le
-  neuron-translator (`input` vectorisé déterministiquement via
-  `inf_text_to_vector`, lecture de la sortie), puis enregistre
-  `{input, output, neuron}` dans `/db` (`training_data`) et le cache local.
-- **DNS automatique** : à chaque URL ajoutée (`/fetch`, `/learn`,
-  `/read-code`, `/learn-code`, `/entrainement`), l'hôte est extrait
-  (`inf_url_host`), et s'il n'est ni une IP littérale ni présent dans
-  `/etc/hosts` (`inf_hosts_has`), il y est ajouté après résolution `getent`
-  — httpfs atteint la cible même sans DNS fonctionnel dans la VM (le
-  « status HTTP: 0 » de `/learn` sur une VM sans DNS).
-- **Ligne d'information machine** : à chaque prompt, une ligne atténuée
-  `CPU … | MEM …` (`inf_client_stats_line`) s'affiche entre la ligne de
-  prompt et le reste de la fenêtre.
-- **`/hf`** (18e commande) : `/hf list hf://…` liste l'arbre d'un dépôt
-  Hugging Face (buckets/datasets/models) via l'API HTTP
+- **`/reply [question]`** (15th slash command): answers from training
+  data — keyword search (`inf_training_search`) in the local NDJSON
+  cache (`$INFERENCE_TRAINING`, default
+  `$HOME/.inference-training.ndjson`), filled by `/learn`,
+  `/learn-code` and `/entrainement`; `/entrainement` records answer
+  with the neuron output (`output` field).
+- **`/sigmoid`** (16th command): visualizes the state of the mounted
+  `/llm1..N` neurons — current outputs read on each node, sigmoid
+  activation and one ASCII bar per output (`inf_parse_neuron_output`,
+  `inf_sigmoid`, `inf_sigmoid_render`, new module `src/neuron.c`).
+- **`/entrainement URL|hf://… [dir]`** (17th command): downloads the
+  page (ex. `https://huggingface.co/datasets`) **or an `hf://` repo**
+  (ex. `hf://buckets/clairemariecoralie/cyber-security-bucket`, files
+  downloaded into `[dir]`, default `./data`, like
+  `hf sync ./data hf://…`), splits it into excerpts, passes each
+  excerpt through the neuron-translator (deterministically vectorized
+  `input` via `inf_text_to_vector`, output read), then records
+  `{input, output, neuron}` in `/db` (`training_data`) and the local
+  cache.
+- **Automatic DNS**: on each added URL (`/fetch`, `/learn`,
+  `/read-code`, `/learn-code`, `/entrainement`), the host is extracted
+  (`inf_url_host`), and if it is neither a literal IP nor present in
+  `/etc/hosts` (`inf_hosts_has`), it is added there after `getent`
+  resolution — httpfs reaches the target even without working DNS in
+  the VM (the "HTTP status: 0" of `/learn` on a DNS-less VM).
+- **Machine info line**: at each prompt, a dimmed `CPU … | MEM …`
+  line (`inf_client_stats_line`) is displayed between the prompt line
+  and the rest of the window.
+- **`/hf`** (18th command): `/hf list hf://…` lists the tree of a
+  Hugging Face repo (buckets/datasets/models) via the HTTP API
   (`inf_hf_parse`, `inf_hf_api_url`, `inf_hf_resolve_url`,
-  `inf_json_array_count`/`inf_json_array_object`) ; `/hf sync
-  hf://buckets/<owner>/<bucket> ./local` télécharge chaque fichier vers le
-  dossier local (copie sûre, sans `..`) puis le **convertit en données
-  lisibles par la base** : découpage, SHA-256, enregistrements `/db`
-  `training_data` + cache local. Fonctionne par httpfs pur (pas besoin du
-  CLI `hf` installé via `curl -LsSf https://hf.co/cli/install.sh | bash`,
-  qui reste une alternative pour les gros volumes).
-- **`/db`** (19e commande) : exploration/recherche de la base —
-  `/db status` (écrit `{"status": true}` sur `/db`, affiche la réponse),
-  `/db search MOT...` (liste les enregistrements correspondants,
+  `inf_json_array_count`/`inf_json_array_object`); `/hf sync
+  hf://buckets/<owner>/<bucket> ./local` downloads each file to the
+  local folder (safe copy, no `..`) then **converts it into
+  database-readable data**: splitting, SHA-256, `/db` `training_data`
+  records + local cache. Works over pure httpfs (no need for the `hf`
+  CLI installed via `curl -LsSf https://hf.co/cli/install.sh | bash`,
+  which remains an alternative for large volumes).
+- **`/db`** (19th command): database exploration/search —
+  `/db status` (writes `{"status": true}` on `/db`, displays the answer),
+  `/db search WORD...` (lists the matching records,
   `inf_training_search_list`), `/db list [N]`, `/db count`.
 
-### Corrigé
+### Fixed
 
-- **Mémoire affichée à 100 % sur Hurd** : les pages `inactive` de Mach sont
-  désormais comptabilisées comme disponibles (`free_count + inactive_count`)
-  dans `/stats` **et** dans la ligne d'information au-dessus du prompt.
-- **`hf://buckets/…` cassé côté URLs** : les buckets HF sont sans révision —
-  `/api/buckets/<o>/<r>/tree/main` répond `[]` et
-  `/buckets/<o>/<r>/resolve/main/…` répond 404. `inf_hf_api_url` utilise
-  désormais `…/api/buckets/<o>/<r>/tree?recursive=true` et `inf_hf_resolve_url`
-  `…/buckets/<o>/<r>/resolve/<path>` pour `buckets` (datasets/models gardent
-  `/tree/main` et `/resolve/main`). Le paramètre `prefix` étant ignoré par
-  l'endpoint bucket, le filtrage de sous-chemin est appliqué côté client
-  (`inf_hf_path_match`) dans `/hf list`, `/hf sync` et `/entrainement hf://…`.
-- **`/page` « Device or resource busy » entre deux fetchs consécutifs** :
-  le remount de `httpfs` sur `/page` fait désormais `settrans -g -f` puis
-  jusqu'à 6 tentatives de `settrans -a` (sur Hurd, la suppression de
-  l'ancien translator peut laguer d'un instant).
-- **Écritures `/db` du client jamais traitées** : le translator data-base
-  n'assemble une ligne que sur le `\n` final (`io_write`), et le client
-  écrivait ses enregistrements sans — les inserts `training_data` étaient
-  perdus et la lecture renvoyait le slot statut initial (compteurs à 0).
-  Nouveau `write_root_line` (ajoute le `\n`) utilisé pour toutes les
-  écritures `/db` (`/db status`, `/db count`, enregistrements
-  d'entraînement). Les écritures `/llmN` restent sans `\n` (le
-  neuron-translator traite chaque write entier).
-- **Listings HF tronqués à 1000 entrées** : l'API tree pagine à 1000
-  entrées par page avec un curseur `Link: rel="next"` — `/hf list`,
-  `/hf sync` et `/entrainement hf://…` suivent désormais toutes les pages
-  (`inf_hf_link_next` + `inf_hf_array_merge` ; tampon de lecture porté à
-  4 Mo, une page fait ~200 Ko).
-- **Narration des chemins absolus** (`/sigmoid`, `/entrainement` sur
-  `/llmN`) : `narrate()` préfixait `g_mount` (`→ read /inference//llm1`) ;
-  nouvelle helper `narrate_path()` pour les chemins hors montage.
-- **DNS auto** : quand `getent` échoue et que `/etc/resolv.conf` n'a aucun
-  `nameserver` (VM QEMU user-net), le client ajoute `nameserver 10.0.2.3`
-  puis réessaie avant de renoncer (avec une indication explicite).
-- **`/db count`** interroge aussi le vrai compteur `training_data` du
-  translator `/db` (instruction `{"status": true}`), en plus du cache local.
-- **`INF_JSON_MAX`** : dimensionné depuis `INF_PROMPT_MAX`
-  (`12 * INF_PROMPT_MAX + 64`) au lieu d'un 8192 fixe — le JSON rendu dans
-  `/inference/request` n'est plus tronqué (JSON invalide) quand le prompt
-  est long.
+- **Memory shown at 100% on Hurd**: Mach `inactive` pages are now
+  counted as available (`free_count + inactive_count`) in `/stats`
+  **and** in the info line above the prompt.
+- **`hf://buckets/…` broken URL side**: HF buckets are revision-less —
+  `/api/buckets/<o>/<r>/tree/main` answers `[]` and
+  `/buckets/<o>/<r>/resolve/main/…` answers 404. `inf_hf_api_url` now
+  uses `…/api/buckets/<o>/<r>/tree?recursive=true` and
+  `inf_hf_resolve_url` `…/buckets/<o>/<r>/resolve/<path>` for `buckets`
+  (datasets/models keep `/tree/main` and `/resolve/main`). The
+  `prefix` parameter being ignored by the bucket endpoint, sub-path
+  filtering is applied client-side (`inf_hf_path_match`) in `/hf list`,
+  `/hf sync` and `/entrainement hf://…`.
+- **`/page` "Device or resource busy" between two consecutive fetches**:
+  the httpfs remount on `/page` now does `settrans -g -f` then up to 6
+  `settrans -a` attempts (on Hurd, removing the old translator can lag
+  for an instant).
+- **Client `/db` writes never processed**: the data-base translator
+  only assembles a line on the final `\n` (`io_write`), and the client
+  wrote its records without one — the `training_data` inserts were lost
+  and the read returned the initial status slot (counters at 0). New
+  `write_root_line` (adds the `\n`) used for all `/db` writes
+  (`/db status`, `/db count`, training records). `/llmN` writes stay
+  without `\n` (the neuron-translator processes each whole write).
+- **HF listings truncated at 1000 entries**: the tree API paginates at
+  1000 entries per page with a `Link: rel="next"` cursor — `/hf list`,
+  `/hf sync` and `/entrainement hf://…` now follow all the pages
+  (`inf_hf_link_next` + `inf_hf_array_merge`; read buffer raised to
+  4 MB, one page is ~200 KB).
+- **Narration of absolute paths** (`/sigmoid`, `/entrainement` on
+  `/llmN`): `narrate()` prefixed `g_mount` (`→ read /inference//llm1`);
+  new `narrate_path()` helper for paths outside the mount.
+- **Auto DNS**: when `getent` fails and `/etc/resolv.conf` has no
+  `nameserver` (QEMU user-net VM), the client adds `nameserver 10.0.2.3`
+  then retries before giving up (with an explicit indication).
+- **`/db count`** also queries the real `training_data` counter of the
+  `/db` translator (`{"status": true}` instruction), in addition to the
+  local cache.
+- **`INF_JSON_MAX`**: sized from `INF_PROMPT_MAX`
+  (`12 * INF_PROMPT_MAX + 64`) instead of a fixed 8192 — the JSON
+  rendered in `/inference/request` is no longer truncated (invalid
+  JSON) when the prompt is long.
 
-### Modifié
+### Changed
 
-- **Découpage en modules** (un module logique par fichier) :
+- **Module split** (one logical module per file):
   `src/client-core.c` → `client-core.c` + `training.c` + `text.c` +
-  `stats.c` + `jsonlite.c` + `history.c` ; `src/client.c` → `client.c` +
-  `nodeio.c` + `cmds.c` ; internes partagés dans `src/client_internal.h`.
-  `src/Makefile.am` archive tout le cœur pur dans `libinfcore.a`
+  `stats.c` + `jsonlite.c` + `history.c`; `src/client.c` → `client.c` +
+  `nodeio.c` + `cmds.c`; shared internals in `src/client_internal.h`.
+  `src/Makefile.am` archives the whole pure core into `libinfcore.a`
   (`contract.c expr.c actions.c spinner.c fs.c client-core.c training.c
-  text.c stats.c jsonlite.c history.c`) ; les lignes de compilation
-  manuelles de `SPEC.md` (section 9, 11, 12) ont été mises à jour en
-  conséquence.
+  text.c stats.c jsonlite.c history.c`); the manual compile lines of
+  `SPEC.md` (sections 9, 11, 12) were updated accordingly.
 
 ## [0.1.0] — 2026-11-20
 
-Première version publique (GNU AI 0.1.0).
+First public version (GNU AI 0.1.0).
 
-### Ajouté
+### Added
 
-- **Translator Hurd `/inference`** (`inference-translator` sur GNU/Hurd) :
-  structure libnetfs canonique (`netfs_startup` + `netfs_server_loop`),
-  nœuds POSIX du contrat v1 : `prompt`, `request`, `urls`, `task`,
-  `params`, `status`, `version`. L'écriture de `prompt` déclenche
-  l'analyse (extraction d'URLs, inférence de tâche) et la requête JSON
-  se lit dans `request` ; `status` passe à `parsed`.
-- **Client interactif `inference`** (POSIX pur, termios + ANSI, sans
-  bibliothèque TUI) : `inference [--mount DIR]`, commandes `/editor`,
-  `/task`, `/submit`, `/fetch`, `/status`, `/stats`, `/help`, `/quit`.
-- **Édition de ligne** : Tab complète (commande ou tâche), DEL efface,
-  `\` en tête de ligne échappe le `/`, flèches CSI gérées ; affichage
-  corrigé en mode `cbreak` POSIX (plus d'« escalier »).
-- **`/fetch URL`** : monte `httpfs` sur `/page` via `settrans` et affiche
-  le statut HTTP ; en cas d'échec, affiche l'erreur de transport lue dans
-  `/page/headers` (`httpfs-error: ...`) et l'état du translator.
-- **`/stats`** : affichage temps réel CPU/mémoire/IO (une touche pour
-  quitter) + barre d'état en une ligne au-dessus du prompt `>`. Sur Hurd,
-  CPU via `host_statistics(HOST_CPU_LOAD_INFO)` et mémoire via
-  `host_statistics64(HOST_VM_INFO64)` (les pages `inactive` de Mach sont
-  comptées comme libres) ; IO en `n/d` (pas de `/proc/diskstats` sur
-  Hurd).
-- **Page de man `inference(1)`** (installée par `make install`), avec une
-  section « UTILISER LE LLM (PILE GNU AI) ».
-- **`hurd-vm/`** : driver `hurd_vm.py` (copie CI de l'image, réparation
-  e2fsck, patch grub.cfg `console=com0`, login série, exécution scriptée
-  dans le guest, options `--ram/--fresh/--keep/--root-pass/--timeout`),
+- **Hurd `/inference` translator** (`inference-translator` on GNU/Hurd):
+  canonical libnetfs structure (`netfs_startup` + `netfs_server_loop`),
+  POSIX nodes of the v1 contract: `prompt`, `request`, `urls`, `task`,
+  `params`, `status`, `version`. Writing `prompt` triggers the analysis
+  (URL extraction, task inference) and the JSON request is read from
+  `request`; `status` goes to `parsed`.
+- **Interactive `inference` client** (pure POSIX, termios + ANSI, no TUI
+  library): `inference [--mount DIR]`, commands `/editor`, `/task`,
+  `/submit`, `/fetch`, `/status`, `/stats`, `/help`, `/quit`.
+- **Line editing**: Tab completes (command or task), DEL erases, `\` at
+  line start escapes the `/`, CSI arrows handled; display fixed in POSIX
+  `cbreak` mode (no more "staircase").
+- **`/fetch URL`**: mounts `httpfs` on `/page` via `settrans` and
+  displays the HTTP status; on failure, displays the transport error
+  read from `/page/headers` (`httpfs-error: ...`) and the translator
+  state.
+- **`/stats`**: real-time CPU/memory/IO display (one key to quit) +
+  one-line status bar above the `>` prompt. On Hurd, CPU via
+  `host_statistics(HOST_CPU_LOAD_INFO)` and memory via
+  `host_statistics64(HOST_VM_INFO64)` (Mach `inactive` pages are
+  counted as free); IO in `n/d` (no `/proc/diskstats` on Hurd).
+- **Man page `inference(1)`** (installed by `make install`), with a
+  "USING THE LLM (GNU AI STACK)" section.
+- **`hurd-vm/`**: driver `hurd_vm.py` (CI copy of the image, e2fsck
+  repair, grub.cfg patch `console=com0`, serial login, scripted
+  execution in the guest, options `--ram/--fresh/--keep/--root-pass/--timeout`),
   scripts `guest-netfix.sh`, `guest-inference.sh`, `inject-src.sh`,
-  `launch_inference.py` (monte `/orchestrate`, `/inference`, `/web` puis
-  lance le client), workflow CI `.github/workflows/hurd-vm.yml`.
-- **Binaire portable** (hors Hurd) : `inference-translator --version`,
-  `--help`, prototype `--cli` ncurses si détecté.
+  `launch_inference.py` (mounts `/orchestrate`, `/inference`, `/web` then
+  launches the client), CI workflow `.github/workflows/hurd-vm.yml`.
+- **Portable binary** (off Hurd): `inference-translator --version`,
+  `--help`, `--cli` ncurses prototype if detected.
 
-### Corrigé
+### Fixed
 
-- SIGSEGV de `/task` sans argument.
-- Affichage en « escalier » du client (remplacement de `cfmakeraw` par
-  un `cbreak` POSIX standard).
-- `/stats` et la barre d'état affichent `n/d` quand les compteurs
-  `/proc` sont absents ou vides (Hurd) au lieu d'un 0 trompeur.
-- Mémoire affichée à ~100 % sur Hurd : les pages `inactive` de Mach sont
-  désormais comptabilisées comme disponibles.
+- SIGSEGV of `/task` without argument.
+- Client "staircase" display (replaced `cfmakeraw` with a standard
+  POSIX `cbreak`).
+- `/stats` and the status bar show `n/d` when the `/proc` counters
+  are absent or empty (Hurd) instead of a misleading 0.
+- Memory shown at ~100% on Hurd: Mach `inactive` pages are now counted
+  as available.

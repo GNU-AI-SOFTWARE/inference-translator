@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Claire Marie Coralie Énée <claire@gnu-ai.org>
 #
-# install.sh — installation automatique de inference-translator :
-# dépendances (si root et apt présent), autogen, configure, make,
+# install.sh — automatic installation of inference-translator:
+# dependencies (if root and apt present), autogen, configure, make,
 # make check, make install.
 #
-#   ./scripts/install.sh                  # préfixe /usr/local, tests inclus
+#   ./scripts/install.sh                  # /usr/local prefix, tests included
 #   ./scripts/install.sh --prefix=/usr
-#   ./scripts/install.sh --no-check       # saute make check
-#   ./scripts/install.sh --no-deps        # ne touche pas aux paquets
+#   ./scripts/install.sh --no-check       # skip make check
+#   ./scripts/install.sh --no-deps        # do not touch packages
 #   ./scripts/install.sh --help
 
 set -eu
@@ -38,7 +38,7 @@ cd "$(dirname "$0")/.."
 
 echo "==> hôte: $(uname -s) $(uname -m)"
 
-# --- 1. dépendances de compilation (root + apt seulement) -------------
+# --- 1. build dependencies (root + apt only) ----------------------
 if [ "$DO_DEPS" = yes ] && [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then
     echo "==> installation des dépendances (apt-get)"
     export DEBIAN_FRONTEND=noninteractive
@@ -49,7 +49,7 @@ if [ "$DO_DEPS" = yes ] && [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2
         *)   apt-get install -y -qq build-essential make \
                  autoconf automake libtool libncurses-dev ;;
     esac
-    # hurd-amd64 : hurd-dev installe idvec.h hors de /usr/include/hurd
+    # hurd-amd64: hurd-dev installs idvec.h outside /usr/include/hurd
     if [ -e /usr/include/x86_64-gnu/idvec.h ] && [ ! -e /usr/include/hurd/idvec.h ]; then
         mkdir -p /usr/include/hurd
         ln -sf /usr/include/x86_64-gnu/idvec.h /usr/include/hurd/idvec.h

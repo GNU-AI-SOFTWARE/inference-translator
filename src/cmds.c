@@ -411,7 +411,7 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
     char cmd[4600];
     shell_quote (q, sizeof q, url);
     shell_quote (b, sizeof b, find_httpfs ());
-    /* Mode hôte (pas de settrans/Hurd) : repli sur curl directement. */
+    /* Host mode (no settrans/Hurd): fall back to curl directly. */
     if (system ("command -v settrans >/dev/null 2>&1") != 0)
       {
         char tmp[64], code[72];
@@ -1297,14 +1297,14 @@ cmd_submit (void)
 
     print_status_node ();
 
-    /* Affiche aussi la réponse ancrée (cache d'entraînement) du prompt
-     * soumis — comme /reply : en mode hôte one-shot, /submit est le
-     * point d'entrée, l'utilisateur attend sa réponse, pas seulement le
-     * statut « parsed ». */
+    /* Also display the anchored answer (training cache) of the submitted
+     * prompt — like /reply: in host one-shot mode, /submit is the entry
+     * point, the user expects their answer, not just the "parsed"
+     * status. */
     if (g_blen > 0)
         cmd_reply (g_buf);
 
-    /* chaînage : le prompt soumis devient le précédent */
+    /* chaining: the submitted prompt becomes the previous one */
     if (g_blen > 0)
         inf_prev_set (g_buf);
 
@@ -1335,8 +1335,8 @@ cmd_editor (void)
     snprintf (cmd, sizeof cmd, "%s '%s'", editor, tmpl);
     if (!isatty (STDIN_FILENO))
       {
-        /* Mode batch/pipé : le client n'a pas de TTY sur stdin. On essaie
-         * /dev/tty pour l'éditeur ; sinon on abandonne proprement. */
+        /* Batch/piped mode: the client has no TTY on stdin. Try
+         * /dev/tty for the editor; otherwise give up cleanly. */
         int t = open ("/dev/tty", O_RDWR);
         if (t < 0)
           {
@@ -1831,8 +1831,8 @@ note_last_reply (const char *prompt, const char *response,
 
 static void format_prose (const char *text);
 
-/* unescape_json — décode les séquences d'échappement usuelles d'une chaîne
- * JSON (\n \t \" \\) in-place ; tolère les « \n » littéraux des records HF. */
+/* unescape_json — decode the usual escape sequences of a JSON string
+ * (\\n \\t \\" \\\\) in-place ; tolerates the literal "\\n" of HF records. */
 static void
 unescape_json (char *s)
 {
@@ -1962,7 +1962,7 @@ cmd_reply (const char *arg)
                             if (al > 800) al = 800;
                             memcpy (abuf, ans, al);
                             abuf[al] = '\0';
-                            unescape_json (abuf);   /* \n littéral -> vrai saut */
+                            unescape_json (abuf);   /* literal \\n -> real newline */
                             if (strstr (abuf, "def ") || strstr (abuf, "import ")
                                 || strstr (abuf, "class ") || strstr (abuf, "```"))
                               {
@@ -1998,10 +1998,10 @@ cmd_reply (const char *arg)
         if (al > 2000) al = 2000;
         memcpy (abuf, ans, al);
         abuf[al] = '\0';
-        unescape_json (abuf);           /* \n littéral -> vrai saut */
+        unescape_json (abuf);           /* literal \\n -> real newline */
         printf ("  💬 réponse (ancrée sur %s) :\n",
                 url[0] != '\0' ? url : "cache local");
-        /* séparateur de 100 tirets entre l'étiquette et la réponse */
+        /* separator of 100 dashes between the label and the answer */
         printf ("  ----------------------------------------------------------------------------------------------------\n");
         if (strstr (abuf, "def ") || strstr (abuf, "import ")
             || strstr (abuf, "class ") || strstr (abuf, "```"))
@@ -2016,7 +2016,7 @@ cmd_reply (const char *arg)
           }
         else if (abuf[0] == '{')
           {
-            /* JSON d'entraînement : titre + corps formaté en paragraphes */
+            /* training JSON: title + body formatted into paragraphs */
             char titre[512] = "", corps[2001];
             if (inf_json_str_field (abuf, "instruction", titre,
                                     sizeof titre) == 0
@@ -2068,7 +2068,7 @@ cmd_reply (const char *arg)
     char answer[4096];
     if (inf_training_answer (cache, query, answer, sizeof answer, 3) > 0)
       {
-        unescape_json (answer);        /* \n littéral -> vrai saut */
+        unescape_json (answer);        /* literal \\n -> real newline */
         printf ("  réponse (ancrée sur %s) : %s\n",
                 url[0] != '\0' ? url : "cache local", answer);
         note_last_reply (query, answer, url);
@@ -2087,8 +2087,8 @@ cmd_reply (const char *arg)
         note_last_reply (query, text, url);
         if (text[0] == '{' || text[0] == '[')
           {
-            /* JSON d'entraînement (instruction/output...) : titre =
-               instruction, corps = output/response, paragraphes wrappés. */
+            /* training JSON (instruction/output...): title =
+               instruction, body = output/response, wrapped paragraphs. */
             char titre[512] = "", corps[262144];
             int have = inf_json_str_field (text, "instruction", titre,
                                            sizeof titre);
@@ -2101,7 +2101,7 @@ cmd_reply (const char *arg)
                 && inf_json_str_field (text, "RESPONSE", corps,
                                       sizeof corps) != 0)
               {
-                /* repli : extraction textuelle si le JSON est malformé */
+                /* fallback: textual extraction if the JSON is malformed */
                 static const char *keys[] =
                   { "\"RESPONSE\": \"", "\"response\": \"", "\"output\": \"" };
                 const char *k = NULL;
@@ -2143,8 +2143,8 @@ cmd_reply (const char *arg)
     printf ("  aucune donnée d'entraînement ne répond à « %s »\n", query);
 }
 
-/* format_prose — affiche un texte en paragraphes : lignes vides = saut de
- * paragraphe, retour à la ligne dans ~100 colonnes, 2 espaces d'indent. */
+/* format_prose — display a text in paragraphs: empty lines = paragraph
+ * break, line wrap at ~100 columns, 2-space indent. */
 static void
 format_prose (const char *text)
 {
@@ -2540,8 +2540,8 @@ collect_neurons (char llms[][32], int *nllm, unsigned *in_size)
       }
     if (*nllm == 0)
       {
-        /* Mode hôte : sonde le neurone du module noyau Linux
-         * (/dev/gnuai-neuron, port kernel de neuron-translator). */
+        /* Host mode: probe the neuron of the Linux kernel module
+         * (/dev/gnuai-neuron, kernel port of neuron-translator). */
         const char *kn = "/dev/gnuai-neuron";
         if (write_root_line (kn, "status", 6) == 0)
           {
@@ -2638,7 +2638,7 @@ train_text (const char *source_url, long http_status, const char *text,
         size_t nv = 0;
         if (nllm == 0)
           {
-            /* mode hôte : la "sortie du neurone" est l'histogramme local */
+            /* host mode: the \"neuron output\" is the local histogram */
             inf_text_to_vector (chunk, vals, 5);
             nv = 5;
           }
@@ -2809,8 +2809,8 @@ train_neurons_or_die (char llms[][32], int *nllm, unsigned *in_size)
             return;
         if (system ("command -v settrans >/dev/null 2>&1") != 0)
           {
-            /* Mode hôte (pas de settrans/Hurd) : pas de neurone montable,
-             * on vectorise localement (même histogramme que le trainer). */
+            /* Host mode (no settrans/Hurd): no mountable neuron,
+             * vectorize locally (same histogram as the trainer). */
             printf ("  mode hôte : aucun neurone montable, vectorisation "
                     "locale des extraits (5 valeurs)\n");
             *nllm = 0;
@@ -4032,9 +4032,9 @@ db_load_records (char *buf, size_t bufsz)
     if (dbn == NULL || *dbn == '\0')
         dbn = "gnuai";
     char cmd[384];
-    /* Le rôle SQL de l'utilisateur courant n'existe pas forcément (root,
-     * claire...) : préférer l'utilisateur postgres via sudo quand c'est
-     * possible, sinon psql direct. */
+    /* The SQL role of the current user does not necessarily exist (root,
+     * claire...): prefer the postgres user via sudo when possible,
+     * otherwise psql directly. */
     if (system ("command -v sudo >/dev/null 2>&1 && sudo -n -u postgres true "
                 "2>/dev/null") == 0)
         snprintf (cmd, sizeof cmd,
@@ -4156,10 +4156,10 @@ db_list (const char *nstr)
       }
 }
 
-/* --- Workflow GTD: délégation à ~/launch_inference.py -------------------
-   Commandes documentées dans /help (section « Workflow GTD ») mais hors
-   de la table gelée inf_actions[] : /inbox /projet /casquette /url /auto.
-   L'argument est passé à launch_inference.py avec échappement shell. */
+/* --- GTD workflow: delegation to ~/launch_inference.py --------------------
+   Commands documented in /help (section "GTD workflow") but outside
+   the frozen inf_actions[] table: /inbox /project /cap /url /auto.
+   The argument is passed to launch_inference.py with shell escaping. */
 void
 cmd_workflow (const char *sub, const char *arg)
 {
@@ -4173,8 +4173,8 @@ cmd_workflow (const char *sub, const char *arg)
                 script);
         return;
       }
-    /* L'argument est transmis tel quel (le shell découpe les mots) ;
-       seules les apostrophes sont échappées (' -> '\''). */
+    /* The argument is passed as-is (the shell splits the words);
+       only apostrophes are escaped (' -> '\\''). */
     char q[8192];
     size_t o = 0;
     for (const char *p = (arg != NULL) ? arg : ""; *p != '\0' && o < sizeof q - 5;
@@ -4197,8 +4197,8 @@ cmd_workflow (const char *sub, const char *arg)
         printf ("  (launch_inference.py a retourné %d)\n", rc);
 }
 
-/* JSON-escape src into dst (guillemets, antislashs, caractères de
- * contrôle) ; renvoie la longueur écrite. */
+/* JSON-escape src into dst (quotes, backslashes, control characters);
+ * returns the written length. */
 static size_t
 json_escape (char *dst, size_t dstsz, const char *src)
 {
@@ -4220,17 +4220,17 @@ json_escape (char *dst, size_t dstsz, const char *src)
     return n;
 }
 
-/* Tables reconnues par le db-translator (contract.c). */
+/* Tables known to the db-translator (contract.c). */
 static const char *const db_known_tables[] =
   {
     "runs", "run_instances", "incidents", "training_data", "ingest_jobs",
     "aggregator_state", "feedback", "models", "curated_datasets", NULL
   };
 
-/* /db put [table] <titre> <contenu...> — insertion via le translator /db
- * (db-translator → PostgreSQL), protocole ligne JSON {"table","row"}.
- * Sans table explicite, la note part dans « feedback » (prompt=titre,
- * response=contenu, rating="note"). */
+/* /db put [table] <title> <content...> — insertion via the /db
+ * translator (db-translator → PostgreSQL), line JSON protocol
+ * {"table","row"}.  Without an explicit table, the note goes into
+ * "feedback" (prompt=title, response=content, rating="note"). */
 static void
 db_put (const char *rest)
 {
@@ -4301,7 +4301,7 @@ db_put (const char *rest)
                 "champs requis par la table « %s » ?\n", table);
 }
 
-/* /db get [table] — lecture via le translator /db (défaut: feedback). */
+/* /db get [table] — read via the /db translator (default: feedback). */
 static void
 db_get (const char *rest)
 {
@@ -4351,7 +4351,7 @@ db_get (const char *rest)
     printf ("  %ld ligne(s) dans la table « %s »\n", n, table);
 }
 
-/* /cache [status] | /cache clear — cache d'entraînement local (NDJSON). */
+/* /cache [status] | /cache clear — local training cache (NDJSON). */
 void
 cmd_cache (const char *arg)
 {
