@@ -57,6 +57,27 @@ inf_client_editor (void)
     return "vi";
 }
 
+/* copy_arg — copy the argument part of a slash command (everything after
+   the command word, leading spaces skipped, trailing blanks/newlines
+   trimmed) into ARG, bounded by ARGSZ and NUL-terminated. */
+static void
+copy_arg (const char *sp, char *arg, size_t argsz)
+{
+    if (arg == NULL || argsz == 0)
+        return;
+    const char *a = sp != NULL ? sp + 1 : "";
+    while (*a == ' ')
+        a++;
+    size_t alen = strlen (a);
+    while (alen > 0 && (a[alen - 1] == ' ' || a[alen - 1] == '\n'
+                        || a[alen - 1] == '\r'))
+        alen--;
+    if (alen >= argsz)
+        alen = argsz - 1;
+    memcpy (arg, a, alen);
+    arg[alen] = '\0';
+}
+
 enum inf_client_cmd
 inf_client_parse_command (const char *line, char *arg, size_t argsz)
 {
@@ -135,17 +156,7 @@ inf_client_parse_command (const char *line, char *arg, size_t argsz)
               {
                 /* No space in the line ("/task" alone): sp is NULL, the
                    argument is empty - never evaluate sp + 1. */
-                const char *a = sp != NULL ? sp + 1 : "";
-                while (*a == ' ')
-                    a++;
-                size_t alen = strlen (a);
-                while (alen > 0 && (a[alen - 1] == ' ' || a[alen - 1] == '\n'
-                                    || a[alen - 1] == '\r'))
-                    alen--;
-                if (alen >= argsz)
-                    alen = argsz - 1;
-                memcpy (arg, a, alen);
-                arg[alen] = '\0';
+                copy_arg (sp, arg, argsz);
               }
             return cmd;
           }
@@ -164,17 +175,7 @@ inf_client_parse_command (const char *line, char *arg, size_t argsz)
         if (strlen (wf[i].name) == clen
             && strncmp (line, wf[i].name, clen) == 0)
           {
-            const char *a = sp != NULL ? sp + 1 : "";
-            while (*a == ' ')
-                a++;
-            size_t alen = strlen (a);
-            while (alen > 0 && (a[alen - 1] == ' ' || a[alen - 1] == '\n'
-                                || a[alen - 1] == '\r'))
-                alen--;
-            if (alen >= argsz)
-                alen = argsz - 1;
-            memcpy (arg, a, alen);
-            arg[alen] = '\0';
+            copy_arg (sp, arg, argsz);
             return wf[i].cmd;
           }
     return INF_CMD_UNKNOWN;

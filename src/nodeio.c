@@ -136,15 +136,24 @@ read_node (const char *node, char *out, size_t outsz)
 
 /* --- narration ------------------------------------------------------ */
 
-void
-narrate (const char *verb, const char *node)
+/* narrate_to — one narration line naming MOUNT/node, dimmed when the
+ * terminal supports color.  narrate() and narrate_orch() are the two
+ * mount points (/inference and /orchestrate). */
+static void
+narrate_to (const char *mount, const char *verb, const char *node)
 {
     char line[4200];
-    inf_client_narrate (line, sizeof line, verb, g_mount, node);
+    inf_client_narrate (line, sizeof line, verb, mount, node);
     if (inf_client_color ())
         printf ("\033[2m→ %s\033[0m\n", line);
     else
         printf ("→ %s\n", line);
+}
+
+void
+narrate (const char *verb, const char *node)
+{
+    narrate_to (g_mount, verb, node);
 }
 
 /* --- commands ------------------------------------------------------- */
@@ -196,12 +205,7 @@ cmd_status (void)
 void
 narrate_orch (const char *verb, const char *node)
 {
-    char line[4200];
-    inf_client_narrate (line, sizeof line, verb, g_orch, node);
-    if (inf_client_color ())
-        printf ("\033[2m→ %s\033[0m\n", line);
-    else
-        printf ("→ %s\n", line);
+    narrate_to (g_orch, verb, node);
 }
 
 /* orch_read — read one role of /orchestrate.  Phase 2+ (netfs): plain

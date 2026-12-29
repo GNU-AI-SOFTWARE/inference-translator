@@ -56,24 +56,49 @@ read_file (const char *path, char *buf, size_t bufsz)
     return r;
 }
 
+/* write_file — atomically replace PATH with DATA: write a sibling
+   temporary file, fsync it, then rename() over PATH.  A reader (or a
+   crash) can therefore never observe a partially-written node. */
 static int
 write_file (const char *path, const char *data, size_t len)
 {
-    int fd = open (path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    char tmp[4096];
+    int n = snprintf (tmp, sizeof tmp, "%s.tmp-XXXXXX", path);
+    if (n < 0 || (size_t) n >= sizeof tmp)
+      {
+        errno = ENAMETOOLONG;
+        return -1;
+      }
+    int fd = mkstemp (tmp);
     if (fd < 0)
         return -1;
+    /* mkstemp creates 0600; keep the 0666 mode the direct open() gave. */
+    (void) fchmod (fd, 0666);
     size_t off = 0;
     while (off < len)
       {
         ssize_t w = write (fd, data + off, len - off);
         if (w <= 0)
           {
+            if (w < 0 && errno == EINTR)
+                continue;
             close (fd);
+            unlink (tmp);
             return -1;
           }
         off += (size_t) w;
       }
-    return close (fd) == 0 ? 0 : -1;
+    if (fsync (fd) != 0 || close (fd) != 0)
+      {
+        unlink (tmp);
+        return -1;
+      }
+    if (rename (tmp, path) != 0)
+      {
+        unlink (tmp);
+        return -1;
+      }
+    return 0;
 }
 
 int

@@ -167,6 +167,26 @@ lowercase_dup (const char *text)
     return low;
 }
 
+/* ndjson_line — copy the next NDJSON line from *P into LINE (NUL-
+   terminated, at most CAP-1 bytes) and advance *P past it.  Returns the
+   line length, or 0 when the line is empty, too long for LINE, or no
+   line is left (*P then points at the NUL terminator). */
+static size_t
+ndjson_line (const char **p, char *line, size_t cap)
+{
+    const char *s = *p;
+    if (*s == '\0')
+        return 0;
+    const char *eol = strchr (s, '\n');
+    size_t llen = eol != NULL ? (size_t) (eol - s) : strlen (s);
+    *p = eol != NULL ? eol + 1 : s + llen;
+    if (llen == 0 || llen >= cap)
+        return 0;
+    memcpy (line, s, llen);
+    line[llen] = '\0';
+    return llen;
+}
+
 /* pass 1: per-word document frequency over the NDJSON records */
 static size_t
 count_df (const char *ndjson, char words[][64], size_t nw, size_t *df)
@@ -175,29 +195,24 @@ count_df (const char *ndjson, char words[][64], size_t nw, size_t *df)
     const char *p = ndjson;
     while (*p != '\0')
       {
-        const char *eol = strchr (p, '\n');
-        size_t llen = eol != NULL ? (size_t) (eol - p) : strlen (p);
-        if (llen > 0 && llen < 300000)
+        char line[300000];
+        size_t llen = ndjson_line (&p, line, sizeof line);
+        if (llen == 0)
+            continue;
+        char content[262144];
+        if (inf_json_str_field (line, "content", content,
+                                sizeof content) == 0)
           {
-            char line[300000];
-            memcpy (line, p, llen);
-            line[llen] = '\0';
-            char content[262144];
-            if (inf_json_str_field (line, "content", content,
-                                    sizeof content) == 0)
+            nrec++;
+            char *low = lowercase_dup (content);
+            if (low != NULL)
               {
-                nrec++;
-                char *low = lowercase_dup (content);
-                if (low != NULL)
-                  {
-                    for (size_t i = 0; i < nw; i++)
-                        if (strstr (low, words[i]) != NULL)
-                            df[i]++;
-                    free (low);
-                  }
+                for (size_t i = 0; i < nw; i++)
+                    if (strstr (low, words[i]) != NULL)
+                        df[i]++;
+                free (low);
               }
           }
-        p = eol != NULL ? eol + 1 : p + llen;
       }
     return nrec;
 }
@@ -350,15 +365,13 @@ inf_training_search (const char *ndjson, const char *query,
     char bestline[300000];
     bestline[0] = '\0';
     const char *p = ndjson;
+    char line[300000];
     while (*p != '\0')
       {
-        const char *eol = strchr (p, '\n');
-        size_t llen = eol != NULL ? (size_t) (eol - p) : strlen (p);
-        if (llen > 0 && llen < sizeof bestline)
-          {
-            char line[300000];
-            memcpy (line, p, llen);
-            line[llen] = '\0';
+        size_t llen = ndjson_line (&p, line, sizeof line);
+        if (llen == 0)
+            continue;
+        {
             char content[262144];
             if (inf_json_str_field (line, "content", content,
                                     sizeof content) == 0)
@@ -453,8 +466,7 @@ inf_training_search (const char *ndjson, const char *query,
                     memcpy (bestline, line, llen + 1);
                   }
               }
-          }
-        p = eol != NULL ? eol + 1 : p + llen;
+        }
       }
     if (best == 0)
         return 0;
@@ -514,18 +526,14 @@ inf_training_filter_new (char *out, size_t outsz, const char *new_ndjson,
         return 0;
     size_t w = 0;
     const char *p = new_ndjson;
+    char line[300000];
     while (*p != '\0')
       {
-        const char *eol = strchr (p, '\n');
-        size_t llen = eol != NULL ? (size_t) (eol - p) : strlen (p);
-        if (llen > 0)
-          {
-            char line[300000];
-            if (llen < sizeof line)
-              {
-                memcpy (line, p, llen);
-                line[llen] = '\0';
-                char cs[65] = "";
+        size_t llen = ndjson_line (&p, line, sizeof line);
+        if (llen == 0)
+            continue;
+        {
+            char cs[65] = "";
                 bool dup = false;
                 if (inf_json_str_field (line, "checksum", cs, sizeof cs) == 0
                     && cs[0] != '\0' && existing_ndjson != NULL)
@@ -534,15 +542,13 @@ inf_training_filter_new (char *out, size_t outsz, const char *new_ndjson,
                     snprintf (needle, sizeof needle, "\"checksum\":\"%s\"", cs);
                     dup = strstr (existing_ndjson, needle) != NULL;
                   }
-                if (!dup && w + llen + 1 < outsz)
-                  {
-                    memcpy (out + w, line, llen);
-                    w += llen;
-                    out[w++] = '\n';
-                  }
+            if (!dup && w + llen + 1 < outsz)
+              {
+                memcpy (out + w, line, llen);
+                w += llen;
+                out[w++] = '\n';
               }
-          }
-        p = eol != NULL ? eol + 1 : p + llen;
+        }
       }
     out[w] = '\0';
     return w;
@@ -570,15 +576,13 @@ inf_training_search_list (const char *ndjson, const char *query,
     char *ln[64];
     size_t hits = 0;
     const char *p = ndjson;
+    char line[300000];
     while (*p != '\0' && hits < max_hits)
       {
-        const char *eol = strchr (p, '\n');
-        size_t llen = eol != NULL ? (size_t) (eol - p) : strlen (p);
-        if (llen > 0 && llen < 300000)
-          {
-            char line[300000];
-            memcpy (line, p, llen);
-            line[llen] = '\0';
+        size_t llen = ndjson_line (&p, line, sizeof line);
+        if (llen == 0)
+            continue;
+        {
             char content[262144];
             if (inf_json_str_field (line, "content", content,
                                     sizeof content) == 0)
@@ -597,8 +601,7 @@ inf_training_search_list (const char *ndjson, const char *query,
                       }
                   }
               }
-          }
-        p = eol != NULL ? eol + 1 : p + llen;
+        }
       }
     /* insertion sort, best score first */
     for (size_t i = 1; i < hits; i++)
@@ -668,20 +671,18 @@ inf_training_answer (const char *ndjson, const char *query,
     size_t nbest = 0;
 
     const char *p = ndjson;
+    /* 562 KiB of work buffers: NEVER on the stack — the Hurd
+       demuxer threads run on small stacks.  The command path
+       is single threaded, a static is safe (same discipline
+       as the orchestrator engine). */
+    static char line[300000];
+    static char content[262144];
     while (*p != '\0')
       {
-        const char *eol = strchr (p, '\n');
-        size_t llen = eol != NULL ? (size_t) (eol - p) : strlen (p);
-        if (llen > 0 && llen < 300000)
-          {
-            /* 562 KiB of work buffers: NEVER on the stack — the Hurd
-               demuxer threads run on small stacks.  The command path
-               is single threaded, a static is safe (same discipline
-               as the orchestrator engine). */
-            static char line[300000];
-            static char content[262144];
-            memcpy (line, p, llen);
-            line[llen] = '\0';
+        size_t llen = ndjson_line (&p, line, sizeof line);
+        if (llen == 0)
+            continue;
+        {
             content[0] = '\0';
             if (inf_json_str_field (line, "content", content,
                                     sizeof content) != 0)
@@ -832,8 +833,7 @@ inf_training_answer (const char *ndjson, const char *query,
                         s++;
                   }
               }
-          }
-        p = eol != NULL ? eol + 1 : p + llen;
+        }
       }
     if (nbest == 0)
         return 0;

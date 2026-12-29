@@ -211,7 +211,10 @@ find_httpfs (void)
     return "httpfs";
 }
 
-/* shell_quote — copy S into DST as a single-quoted /bin/sh word. */
+/* shell_quote — copy S into DST as a single-quoted /bin/sh word.
+ * A single quote inside a single-quoted word is emitted the POSIX way:
+ * close the quote ('), an escaped quote (\'), reopen the quote (') —
+ * i.e. the 4 characters '\'' — never a bare backslash inside quotes. */
 static void
 shell_quote (char *dst, size_t dstsz, const char *s)
 {
@@ -219,13 +222,14 @@ shell_quote (char *dst, size_t dstsz, const char *s)
     if (dstsz == 0)
         return;
     dst[n++] = '\'';
-    for (const char *p = s; *p != '\0' && n + 4 < dstsz; p++)
+    for (const char *p = s; *p != '\0' && n + 6 <= dstsz; p++)
       {
         if (*p == '\'')
           {
+            dst[n++] = '\'';    /* close the current quoted word */
             dst[n++] = '\\';
-            dst[n++] = '\'';
-            dst[n++] = '\'';
+            dst[n++] = '\'';    /* escaped quote, outside any quotes */
+            dst[n++] = '\'';    /* reopen the quoted word */
           }
         else
             dst[n++] = *p;
@@ -1344,8 +1348,21 @@ cmd_editor (void)
 
     const char *editor = inf_client_editor ();
     narrate_path ("write", tmpl);   /* local file, outside the mount */            /* the buffer goes to the editor */
+    /* $VISUAL/$EDITOR are environment-controlled: quote BOTH words of
+     * the sh -c command line so a crafted editor string (quotes, $(...),
+     * backticks, ;) can never break out of its shell word. */
+    char qeditor[2200];
+    char qtmp[64];
+    shell_quote (qeditor, sizeof qeditor, editor);
+    shell_quote (qtmp, sizeof qtmp, tmpl);
     char cmd[4400];
-    snprintf (cmd, sizeof cmd, "%s '%s'", editor, tmpl);
+    int cmdlen = snprintf (cmd, sizeof cmd, "%s %s", qeditor, qtmp);
+    if (cmdlen < 0 || (size_t) cmdlen >= sizeof cmd)
+      {
+        printf ("  éditeur indisponible (commande trop longue)\n");
+        unlink (tmpl);
+        return;
+      }
     if (!isatty (STDIN_FILENO))
       {
         /* Batch/piped mode: the client has no TTY on stdin. Try
