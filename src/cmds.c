@@ -2772,7 +2772,10 @@ static const char *
 find_neuron (void)
 {
     const char *env = getenv ("NEURON_BIN");
-    if (env != NULL && env[0] != '\0' && access (env, X_OK) == 0)
+    /* Env overrides only for non-root: a root translator must not
+       exec an attacker-controlled binary path from its environment. */
+    if (env != NULL && env[0] != '\0' && geteuid () != 0
+        && access (env, X_OK) == 0)
         return env;
     if (access ("/root/src/neuron-translator/src/sigmoid-neuron-translator",
                 X_OK) == 0)

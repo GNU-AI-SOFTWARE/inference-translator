@@ -103,10 +103,11 @@ def main():
     ap.add_argument('--db', default='gnuai', help='PostgreSQL db behind /db')
     ap.add_argument('--allow-unsigned', action='store_true',
                     help='accept a release without a .sig (INSECURE: only for'
-                         ' local test fixtures; also RELEASE_ALLOW_UNSIGNED=1)')
+                         ' local test fixtures)')
     args = ap.parse_args()
-    if os.environ.get('RELEASE_ALLOW_UNSIGNED') == '1':
-        args.allow_unsigned = True
+    # SECURITY: no env-var bypass — RELEASE_ALLOW_UNSIGNED=1 silently
+    # disabled signature verification in CI/service contexts.  The
+    # explicit flag is the only way, and it is printed in the log.
 
     idx_path = os.path.join(args.dir, 'index.json')
     try:
