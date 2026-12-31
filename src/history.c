@@ -144,19 +144,32 @@ inf_history_append (const char *path, const char *line)
         FILE *f = fopen (path, "r");
         if (f != NULL)
           {
-            /* read the last non-empty line */
-            char last[INF_HIST_LINE_MAX + 1];
-            char cur[INF_HIST_LINE_MAX + 1];
-            last[0] = '\0';
-            while (fgets (cur, sizeof cur, f) != NULL)
+            /* Read only the TAIL of the file (not the whole file, which
+               made every append O(file size)): seek near the end and
+               keep the last non-empty line of that window. */
+            char tail[INF_HIST_LINE_MAX + 2];
+            size_t tlen = 0;
+            if (fseek (f, 0, SEEK_END) == 0)
               {
-                size_t cl = strlen (cur);
-                while (cl > 0 && (cur[cl-1] == '\n' || cur[cl-1] == '\r'))
-                    cur[--cl] = '\0';
-                if (cl > 0)
-                    snprintf (last, sizeof last, "%s", cur);
+                long sz = ftell (f);
+                long start = sz > (long) sizeof tail
+                    ? sz - (long) sizeof tail : 0;
+                if (fseek (f, start, SEEK_SET) == 0)
+                    tlen = fread (tail, 1, sizeof tail - 1, f);
               }
             fclose (f);
+            tail[tlen] = '\0';
+            char last[INF_HIST_LINE_MAX + 1];
+            last[0] = '\0';
+            for (char *ln = strtok (tail, "\n"); ln != NULL;
+                 ln = strtok (NULL, "\n"))
+              {
+                size_t cl = strlen (ln);
+                while (cl > 0 && ln[cl - 1] == '\r')
+                    ln[--cl] = '\0';
+                if (cl > 0)
+                    snprintf (last, sizeof last, "%s", ln);
+              }
             if (last[0] != '\0' && strcmp (last, line) == 0)
                 return 0;               /* same as last line: skip */
           }

@@ -195,7 +195,6 @@ cmd_uptime (void)
 static const char *
 find_httpfs (void)
 {
-    static char buf[4096];
     const char *env = getenv ("HTTPFS_BIN");
     if (env != NULL && env[0] != '\0' && access (env, X_OK) == 0)
         return env;
@@ -207,7 +206,6 @@ find_httpfs (void)
         return "/root/GNU-AI/httpfs-translator/src/httpfs";
     if (access ("/root/src/httpfs-translator/src/httpfs", X_OK) == 0)
         return "/root/src/httpfs-translator/src/httpfs";
-    (void) buf;
     return "httpfs";
 }
 
@@ -431,16 +429,50 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
     /* Host mode (no settrans/Hurd): fall back to curl directly. */
     if (system ("command -v settrans >/dev/null 2>&1") != 0)
       {
-        char tmp[64], code[72];
-        snprintf (tmp, sizeof tmp, "/tmp/gnuai-fetch-%ld", (long) getpid ());
-        snprintf (code, sizeof code, "%s.code", tmp);
+        /* Private temp dir + mkstemp: the old /tmp/gnuai-fetch-<pid>
+           names were predictable, so a local attacker could pre-plant
+           symlinks there and clobber arbitrary files through curl's
+           -o and the shell redirection.  mkdtemp/mkstemp create with
+           O_EXCL inside a 0700 directory, and the paths are quoted
+           before going into system(). */
+        char tmpdir[] = "/tmp/gnuai-fetch-XXXXXX";
+        if (mkdtemp (tmpdir) == NULL)
+          {
+            printf ("  \xc3\xa9" "chec de cr\xc3\xa9" "ation du r\xc3\xa9"
+                    "pertoire temporaire (%s)\n", strerror (errno));
+            return -1;
+          }
+        char tmp[80], code[88];
+        snprintf (tmp, sizeof tmp, "%s/body-XXXXXX", tmpdir);
+        snprintf (code, sizeof code, "%s/code-XXXXXX", tmpdir);
+        int tfd = mkstemp (tmp);
+        int cfd = mkstemp (code);
+        if (tfd < 0 || cfd < 0)
+          {
+            if (tfd >= 0)
+                close (tfd);
+            if (cfd >= 0)
+                close (cfd);
+            rmdir (tmpdir);
+            printf ("  \xc3\xa9" "chec de cr\xc3\xa9" "ation des fichiers "
+                    "temporaires (%s)\n", strerror (errno));
+            return -1;
+          }
+        close (tfd);
+        close (cfd);
+        char qtmp[96], qcode[104];
+        shell_quote (qtmp, sizeof qtmp, tmp);
+        shell_quote (qcode, sizeof qcode, code);
         snprintf (cmd, sizeof cmd,
                   "curl -4 -sL --max-time 120 -o %s -w '%%{http_code}' %s > %s 2>/dev/null",
-                  tmp, q, code);
+                  qtmp, q, qcode);
         printf ("\xe2\x86\x92 fetch %s (curl, mode h\xc3\xb4te)\n", url);
         if (system (cmd) != 0)
           {
-            printf ("  \xc3\xa9chec du t\xc3\xa9l\xc3\xa9chargement (curl)\n");
+            printf ("  \xc3\xa9" "chec du t\xc3\xa9l\xc3\xa9" "chargement (curl)\n");
+            unlink (tmp);
+            unlink (code);
+            rmdir (tmpdir);
             return -1;
           }
         long status = 0;
@@ -476,6 +508,9 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
         FILE *bf = fopen (tmp, "rb");
         if (bf == NULL)
           {
+            unlink (tmp);
+            unlink (code);
+            rmdir (tmpdir);
             *out_status = 0;
             return 0;
           }
@@ -483,6 +518,9 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
         if (body == NULL)
           {
             fclose (bf);
+            unlink (tmp);
+            unlink (code);
+            rmdir (tmpdir);
             printf ("  ENOMEM\n");
             return -1;
           }
@@ -491,6 +529,7 @@ fetch_url_h (const char *url, long *out_status, char **out_body,
         body[total] = '\0';
         unlink (tmp);
         unlink (code);
+        rmdir (tmpdir);
         *out_body = body;
         *out_len = total;
         return 0;
@@ -712,15 +751,8 @@ crawl_extract_links (const char *body, const char *base, char out[][2048],
     snprintf (bscheme, sizeof bscheme, "%.7s",
               strncmp (base, "https", 5) == 0 ? "https" : "http");
     size_t added = 0;
+    /* single pass over both attributes */
     const char *p = body;
-    while ((p = strcasestr (p, "href=")) != NULL
-           || (p = strcasestr (p, "src=")) != NULL)
-      {
-        /* restart properly: search both each iteration */
-        break;
-      }
-    /* simpler single pass over both attributes */
-    p = body;
     while (*p != '\0' && *nout + added < maxout)
       {
         const char *h = strcasestr (p, "href=");
@@ -1861,32 +1893,13 @@ note_last_reply (const char *prompt, const char *response,
 
 static void format_prose (const char *text);
 
-/* unescape_json — decode the usual escape sequences of a JSON string
- * (\\n \\t \\" \\\\) in-place ; tolerates the literal "\\n" of HF records. */
+/* unescape_json — decode the JSON escape sequences of a string in-place;
+ * thin wrapper over the shared inf_json_unescape (jsonlite.c), which also
+ * handles \\b \\f and \\uXXXX. */
 static void
 unescape_json (char *s)
 {
-    char *w = s;
-    for (const char *r = s; *r != '\0'; r++)
-      {
-        if (*r == '\\' && r[1] != '\0')
-          {
-            r++;
-            switch (*r)
-              {
-                case 'n': *w++ = '\n'; break;
-                case 't': *w++ = '\t'; break;
-                case 'r': *w++ = '\r'; break;
-                case '"': *w++ = '"'; break;
-                case '\\': *w++ = '\\'; break;
-                case '/': *w++ = '/'; break;
-                default: *w++ = '\\'; *w++ = *r; break;
-              }
-          }
-        else
-            *w++ = *r;
-      }
-    *w = '\0';
+    (void) inf_json_unescape (s);
 }
 
 void
@@ -2710,8 +2723,22 @@ train_text (const char *source_url, long http_status, const char *text,
         size_t oj = 0;
         oj += (size_t) snprintf (outj + oj, sizeof outj - oj, "[");
         for (size_t i = 0; i < nv; i++)
-            oj += (size_t) snprintf (outj + oj, sizeof outj - oj, "%s%.6f",
-                                     i > 0 ? "," : "", vals[i]);
+          {
+            /* snprintf returns what WOULD have been written: with huge
+               neuron outputs (%.6f of 1e300 is ~310 chars) oj can exceed
+               sizeof outj and "sizeof outj - oj" would underflow to a
+               huge size_t -> out-of-bounds write.  Clamp the accumulator
+               and stop before there is no room left for "]" + NUL. */
+            if (oj >= sizeof outj - 64)
+                break;
+            int w = snprintf (outj + oj, sizeof outj - oj, "%s%.6f",
+                              i > 0 ? "," : "", vals[i]);
+            if (w < 0)
+                break;
+            oj += (size_t) w;
+            if (oj >= sizeof outj - 2)
+                oj = sizeof outj - 2;
+          }
         snprintf (outj + oj, sizeof outj - oj, "]");
         char content[6 * TRAIN_CHUNK_MAX + 2200];
         snprintf (content, sizeof content,
@@ -4249,35 +4276,23 @@ cmd_workflow (const char *sub, const char *arg)
             q[o++] = *p;
       }
     q[o] = '\0';
+    /* $HOME can contain spaces or shell metacharacters: quote the script
+       path as ONE shell word so it can never break out of the command. */
+    char qscript[4200];
+    shell_quote (qscript, sizeof qscript, script);
     char cmd[16384];
-    snprintf (cmd, sizeof cmd, "python3 %s %s '%s'", script, sub, q);
+    snprintf (cmd, sizeof cmd, "python3 %s %s '%s'", qscript, sub, q);
     printf ("  $ launch_inference.py %s\n", sub);
     int rc = system (cmd);
     if (rc != 0)
         printf ("  (launch_inference.py a retourné %d)\n", rc);
 }
 
-/* JSON-escape src into dst (quotes, backslashes, control characters);
- * returns the written length. */
+/* json_escape — alias of json_escape_into (single shared escaper). */
 static size_t
 json_escape (char *dst, size_t dstsz, const char *src)
 {
-    size_t n = 0;
-    for (const char *p = src; *p != '\0' && n + 7 < dstsz; p++)
-      {
-        if (*p == '"' || *p == '\\')
-          {
-            dst[n++] = '\\';
-            dst[n++] = *p;
-          }
-        else if ((unsigned char) *p < 0x20)
-            n += (size_t) snprintf (dst + n, dstsz - n, "\\u%04x",
-                                    (unsigned) *p);
-        else
-            dst[n++] = *p;
-      }
-    dst[n] = '\0';
-    return n;
+    return json_escape_into (dst, dstsz, src);
 }
 
 /* Tables known to the db-translator (contract.c). */

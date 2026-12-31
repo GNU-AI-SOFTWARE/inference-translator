@@ -670,8 +670,27 @@ main (int argc, char **argv)
         while (fgets (line, sizeof line, in) != NULL)
           {
             size_t llen = strlen (line);
+            bool overlong = false;
+            if (llen > 0 && line[llen - 1] != '\n' && !feof (in))
+              {
+                /* The buffer filled before the newline: this physical
+                   line is longer than INF_PROMPT_MAX-1.  Drain the rest
+                   of the line and reject it as ONE line — never split
+                   it into several commands. */
+                int ch;
+                while ((ch = fgetc (in)) != EOF && ch != '\n')
+                    ;
+                overlong = true;
+              }
             while (llen > 0 && (line[llen - 1] == '\n' || line[llen - 1] == '\r'))
                 line[--llen] = '\0';
+            if (overlong)
+              {
+                fprintf (stderr,
+                         "inference: ligne de %d+ octets ignorée (trop longue)\n",
+                         INF_PROMPT_MAX - 1);
+                continue;
+              }
             if (llen == 0)
                 continue;
             handle_line (line, llen, false);

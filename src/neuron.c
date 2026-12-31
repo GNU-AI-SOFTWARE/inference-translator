@@ -70,6 +70,15 @@ inf_parse_neuron_output (const char *text, double *vals, size_t max,
         double v = strtod (colon + 1, &end);
         if (end == colon + 1)
             break;
+        /* Clamp to a finite range: a hostile/garbage neuron state can
+           carry "inf" or "nan", and huge magnitudes would blow up every
+           %.6f rendering downstream (outj buffers). */
+        if (isnan (v))
+            v = 0.0;
+        else if (v > 1e300)
+            v = 1e300;
+        else if (v < -1e300)
+            v = -1e300;
         vals[count++] = v;
         const char *eol = strchr (p, '\n');
         p = eol != NULL ? eol + 1 : p + strlen (p);
