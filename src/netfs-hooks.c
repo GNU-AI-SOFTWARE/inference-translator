@@ -203,7 +203,12 @@ netfs_get_dirents (struct iouser *cred, struct node *dir, int entry,
                            : (i == 1) ? ".."
                            : g_child_nn[i - 2].name;
         size_t name_len = strlen (name);
+        if (name_len > 255)      /* d_namlen is narrow: skip, don't truncate */
+          continue;
         size_t reclen = DIRENT_LEN (name_len);
+        /* never write past the mmap'd DIRENTS_SIZE region */
+        if ((size_t) (p - start) + reclen > DIRENTS_SIZE)
+          break;
 
         struct dirent hdr;
         memset (&hdr, 0, sizeof hdr);
