@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")"
 . ./e2e-local.sh
-export RELEASE_ALLOW_UNSIGNED=1   # unsigned local test fixtures          # host local PG (VM mode also works)
+export INGEST_ALLOW_UNSIGNED=1   # unsigned local test fixtures: explicit flag, no env bypass
 cd "$E2E_ROOT"
 DEPLOY=$E2E_ROOT/../GNU-AI-SOFTWARE/scripts/deploy-canary.sh
 PUBLISH=$E2E_ROOT/../GNU-AI-SOFTWARE/scripts/publish-release.sh

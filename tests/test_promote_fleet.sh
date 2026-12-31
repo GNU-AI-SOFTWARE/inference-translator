@@ -9,7 +9,7 @@
 set -u
 cd "$(dirname "$0")"
 . ./e2e-local.sh
-export RELEASE_ALLOW_UNSIGNED=1   # unsigned local test fixtures
+export INGEST_ALLOW_UNSIGNED=1   # unsigned local test fixtures: explicit flag, no env bypass
 cd "$E2E_ROOT"
 PROMOTE=$E2E_ROOT/../GNU-AI-SOFTWARE/scripts/promote-fleet.sh
 PUBLISH=$E2E_ROOT/../GNU-AI-SOFTWARE/scripts/publish-release.sh
