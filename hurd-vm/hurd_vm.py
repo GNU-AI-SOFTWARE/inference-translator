@@ -153,11 +153,12 @@ def patch_root_password(part, root_pass, debugfs):
     with open(shadow_path) as f:
         shadow = f.read()
     if root_pass:
-        h = subprocess.run(["openssl", "passwd", "-6", root_pass],
-                           capture_output=True, text=True)
+        # password via stdin, never in argv (visible in /proc/<pid>/cmdline)
+        h = subprocess.run(["openssl", "passwd", "-6", "-stdin"],
+                           input=root_pass, capture_output=True, text=True)
         if h.returncode != 0 or not h.stdout.strip():
-            h = subprocess.run(["mkpasswd", "-m", "sha-512", root_pass],
-                               capture_output=True, text=True)
+            h = subprocess.run(["mkpasswd", "-m", "sha-512", "--stdin"],
+                               input=root_pass, capture_output=True, text=True)
         if h.returncode != 0 or not h.stdout.strip():
             sys.exit("[vm] FAIL: no tool to hash the root password "
                      "(need openssl or mkpasswd)")
